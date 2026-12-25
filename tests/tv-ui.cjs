@@ -234,6 +234,34 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  // the server's Continue Watching answers after Home is drawn from the TV's own records: its titles join the row
  await page.evaluate(()=>{const get=N.api.get;N.store.set('wpLocal',{9:{file_id:'z',time:300,duration:1000,at:Date.now()}});N.store.set('wpPosts',{9:testPosts[8]});N.api.get=(a,q)=>a==='continue_watching'?new Promise(r=>setTimeout(()=>r({posts:[Object.assign({},testPosts[8],{data:{id:9,time:200}}),Object.assign({},testPosts[4],{data:{id:5,time:450,progress:'25',season:2,episode:3}})]}),900)):get(a,q);N.api.drop('continue_watching');N.go('home',{},{reset:true});});await page.waitForTimeout(2200);
  await check('late Continue Watching titles join the row',()=>{const c=[...document.querySelectorAll('.home .card.k-land')];return {ok:c.map(x=>x._post.id).join()==='9,5'&&c[1]._x>c[0]._x,ids:c.map(x=>x._post.id)};});
+ // subtitle delay, set with the remote, moves the lines on screen for a stream and for a file
+ for(const kind of ['hls','file']){
+  await page.evaluate(kind=>{N.store.set('sub','en');N.store.del('subOff');const av=webapis.avplay;window.avSub={};av.setListener=l=>{avSub.L=l;};av.getTotalTrackInfo=()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"audio/mpeg"}'}];const url=kind==='hls'?'https://offline.invalid/s.m3u8':'https://offline.invalid/sub.2160p.mkv';
+   const u='https://offline.invalid/s.vtt',vtt='WEBVTT\n\n1\n00:00:10.000 --> 00:00:12.000\nTEN\n\n2\n00:00:12.000 --> 00:00:14.000\nTWELVE';window.fetch0=window.fetch0||window.fetch;window.fetch=(a,b)=>String(a).includes('s.vtt')?Promise.resolve(new Response(vtt)):fetch0(a,b);
+   N.player.start(testPosts[0],[{info:{file_id:'sub'},file:{m3u8:[{label:'x',default:url,direct:kind==='file',h:2160,p:{h:2160},a:'ok'}],subtitle:{en:u}}}],0);},kind);
+  await page.waitForTimeout(500);
+  const at=async t=>{await page.evaluate(t=>avSub.L.oncurrentplaytime(t*1000),t);await page.waitForTimeout(350);return page.evaluate(()=>document.getElementById('subtitle').textContent);};
+  const seen=[await at(11.5)];
+  await page.keyboard.press('ArrowUp');await page.waitForTimeout(150);
+  await page.evaluate(()=>{const t=[...document.querySelectorAll('.pmt')].find(x=>x.innerHTML.includes('i-cc'));N.nav.focus(t);});
+  for(let i=0;i<9&&!(await page.evaluate(()=>N.nav.cur.classList.contains('sync')));i++)await page.keyboard.press('ArrowDown');
+  const more=lang==='fa'?'ArrowLeft':'ArrowRight',less=lang==='fa'?'ArrowRight':'ArrowLeft';
+  for(let i=0;i<4;i++){await page.keyboard.press(more);await page.waitForTimeout(280);}seen.push(await at(11.5),await at(12.5),await page.evaluate(()=>N.nav.cur.querySelector('.v').textContent));
+  for(let i=0;i<8;i++){await page.keyboard.press(less);await page.waitForTimeout(280);}seen.push(await at(11.5));
+  await page.keyboard.press('Escape');await page.evaluate(()=>N.player.close());
+  assert(seen.join('|')==='TEN||TEN|\u2039 2.0s '+(lang==='fa'?'دیرتر':'later')+' \u203a|TWELVE',lang+': subtitle delay moves the lines ('+kind+')',seen);
+ }
+ // a file with its own subtitle track lines up 30Nama's by itself: two lines must agree, a repeated line doesn't count, a chosen timing stays
+ const sy=await page.evaluate(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms)),av=webapis.avplay,o=[];let L,now=0;av.setListener=l=>{L=l;};av.getCurrentTime=()=>now*1000;N.player.subCache={};
+  const T=s=>new Date(s*1000).toISOString().substr(11,12),C=[[100,'Where are you going?'],[110,'Yes, of course.'],[120,'Thank you, goodbye.'],[130,'Yes, of course.'],[140,'See you tomorrow!']],en='WEBVTT\n\n'+C.map(c=>T(c[0])+' --> '+T(c[0]+3)+'\n'+c[1]).join('\n\n'),fa=en.replace(/[A-Z].*[.?!]/g,'سلام');
+  window.fetch=(a,b)=>/\/(en|fa)\.vtt/.test(a)?Promise.resolve(new Response(String(a).includes('en.vtt')?en:fa)):fetch0(a,b);
+  const play=async n=>{N.player.start(testPosts[0],[{info:{file_id:'as'},file:{m3u8:[{label:'x',default:'https://offline.invalid/'+n,direct:/mkv/.test(n),h:1080,p:{h:1080},a:'ok'}],subtitle:{en:'https://offline.invalid/en.vtt',fa:'https://offline.invalid/fa.vtt'}}}],0);await wait(300);};
+  const say=async(t,x)=>{now=t;L.onsubtitlechange('3000',x,'0');await wait(30);};N.store.set('sub','fa');N.store.del('subOff');
+  await play('as.1080p.mkv');await say(70,'first line loads');await say(77.1,'Where are<br>you going?\r\u0000');o.push(N.player.subOffV);await say(87,'Yes, of course.');o.push(N.player.subOffV);await say(97.1,'Thank you, goodbye.');o.push(N.player.subOffV,Object.keys(N.store.get('subOff',{})||{}).length);
+  L.oncurrentplaytime(98000);await wait(300);o.push(document.getElementById('subtitle').textContent);N.player.setSubOff(-20);N.player.close();
+  await play('as.1080p.mkv');await say(77.1,'Where are you going?');await say(97.1,'Thank you, goodbye.');await say(117.1,'See you tomorrow!');o.push(N.player.subOffV);N.player.close();N.store.del('subOff');
+  await play('as.m3u8');await say(77.1,'Where are you going?');await say(97.1,'Thank you, goodbye.');await say(117.1,'See you tomorrow!');o.push(N.player.subOffV);N.player.close();window.fetch=fetch0;return o.join('|');});
+ assert(sy==='0|0|-22.9|0|سلام|-20|0',lang+': a file lines its subtitles up by itself',sy);
  // Stats for nerds: switched on from the player's menu, only known values shown, gone with the film and when switched off
  await page.evaluate(()=>{Object.assign(webapis.avplay,{getDuration:()=>7171000,getCurrentStreamInfo:()=>[{type:'VIDEO',extra_info:'{"fourCC":"video/x-h265","Width":"3840","Height":"1594","Bit_rate":"0"}'},{type:'AUDIO',extra_info:'{"language":"","channels":"6","sample_rate":"48000","bit_rate":"0","fourCC":"audio/mpeg"}'}],getTotalTrackInfo:()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"audio/mpeg"}'}],getStreamingProperty:()=>'30161432'});
   N.player.start(testPosts[0],[{info:{},file:{m3u8:[{label:'2160p · HEVC · WEB-DL · MKV · 5.34 GB',size:'5.34 GB',default:'https://offline.invalid/a.2160p.mkv',direct:true,h:2160,p:{h:2160},a:'ok'}]}}],0);});await page.waitForTimeout(400);

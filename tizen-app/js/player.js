@@ -45,7 +45,7 @@
           onstreamcompleted: function () { P.onEnded(); },
           onevent: function () {},
           onerror: function (err) { P.onError(String(err)); },
-          onsubtitlechange: function () {}
+          onsubtitlechange: function (ms, text) { try { autoSync(av.getCurrentTime() / 1000, text); } catch (e) {} }
         });
         av.prepareAsync(function () {
           if (isDirectUrl(url)) { // TVs can't decode DTS / TrueHD: no playable audio track = skip this file
@@ -257,10 +257,12 @@
     var item = P.items[P.index], u = item && item.file && subUrl(item.file.subtitle && item.file.subtitle[lang]);
     if (!u) return Promise.resolve();
     if (P.subCache[u]) { P.cues = P.subCache[u]; return Promise.resolve(); }
-    return fetch(N.proxied(u)).then(function (r) { return r.text(); }).then(function (t) {
-      P.subCache[u] = P.parseVTT(t); if (P.subLang === lang) P.cues = P.subCache[u];
-    }).catch(function () { N.toast(N.t('subFailed')); });
+    return loadSub(u).then(function (c) { if (P.subLang === lang) P.cues = c; }).catch(function () { N.toast(N.t('subFailed')); });
   };
+  function loadSub(u) {
+    if (P.subCache[u]) return Promise.resolve(P.subCache[u]);
+    return fetch(N.proxied(u)).then(function (r) { return r.text(); }).then(function (t) { return (P.subCache[u] = P.parseVTT(t)); });
+  }
   // subtitle sync offset (s, + = subtitles later), remembered per title + source (stream vs each download file), and for the
   // whole series per release (from the resolution on, file names match across episodes): an episode without its own uses that
   function offKey() {
@@ -272,8 +274,34 @@
     return P.items.length > 1 && P.post ? 's' + P.post.id + '|' + (P.curDirect ? (r ? r[0] : 'file') : 'hls') : '';
   }
   P.subOff = function () { var m = N.store.get('subOff', {}) || {}, v = m[offKey()]; return Number(v === undefined ? m[offSeries()] : v) || 0; };
+  // 30Nama's subtitles are timed for its stream; a file can run seconds ahead or behind. Many files carry a subtitle track of their
+  // own: finding its lines in 30Nama's gives the offset. Set only when two lines agree, and never over a timing the user chose.
+  var sync = null;
+  function plain(s) { return String(s).replace(/<[^>]*>|\{[^}]*\}/g, ' ').toLowerCase().replace(/[\s\u0000-\u002f\u003a-\u0040\u200c-\u200f\u060c\u061b\u061f]+/g, ' ').trim(); }
+  function initSync(item) {
+    var m = N.store.get('subOff', {}) || {}, s = sync = { by: {}, off: [] };
+    if (!P.curDirect || m[offKey()] !== undefined || m[offSeries()] !== undefined) { sync = null; return; }
+    s.load = function () { // only once the file proves to have lines of its own
+      s.load = null;
+      availableSubs(item).forEach(function (l) {
+        loadSub(subUrl(item.file.subtitle[l])).then(function (cues) {
+          cues.forEach(function (c) { var k = plain(c.t); if (k.length > 7) (s.by[k] = s.by[k] || []).push(c.s); });
+        }, function () {});
+      });
+    };
+  }
+  function autoSync(t, text) {
+    var s = sync, at; if (!s) return;
+    if (s.load) s.load();
+    at = s.by[plain(text)];
+    if (!at || at.length !== 1 || Math.abs(t - at[0]) > 300) return; // said more than once: no telling which
+    var d = t - at[0], same = s.off.filter(function (x) { return Math.abs(x - d) < 0.7; });
+    s.off.push(d);
+    if (!same.length) return;
+    sync = null; P.subOffV = Math.round((d + same[0]) * 5) / 10; renderSub(t);
+  }
   P.setSubOff = function (v) {
-    var m = N.store.get('subOff', {}) || {}, k = offKey(), s = offSeries(); v = Math.round(v * 10) / 10;
+    var m = N.store.get('subOff', {}) || {}, k = offKey(), s = offSeries(); v = Math.round(v * 10) / 10; sync = null;
     delete m[k]; if (v || s) m[k] = v;
     if (s) { delete m[s]; m[s] = v; }
     var ks = Object.keys(m); while (ks.length > 300) delete m[ks.shift()];
@@ -357,7 +385,7 @@
     if (P.resume && (P.resume.idx === i || (info.file_id !== undefined && String(P.resume.file_id) === String(info.file_id)))) start = Number(P.resume.time) || 0;
     P.resume = null;
     if (o.start !== undefined) start = o.start;
-    P.curUrl = m3u8; P.curDirect = isDirectUrl(m3u8); P.loadStart = start; P.subOffV = P.subOff();
+    P.curUrl = m3u8; P.curDirect = isDirectUrl(m3u8); P.loadStart = start; P.subOffV = P.subOff(); initSync(item);
     P.be = hasAV() ? avBackend() : videoBackend();
     P.spin(true); P.glyph(false);
     clearTimeout(P.loadT);
@@ -736,9 +764,10 @@
       subFill();
       if (P.subLang === 'off') return;
       var r = N.el('div', 'opt f fl sync'), val = N.el('span', 'v');
-      var paint = function () { var v = P.subOffV || 0; val.textContent = '\u2039 ' + (v > 0 ? '+' : '') + v.toFixed(1) + 's \u203a'; };
+      var paint = function () { var v = P.subOffV || 0; val.textContent = '\u2039 ' + Math.abs(v).toFixed(1) + 's' + (v ? ' ' + N.t(v > 0 ? 'subLater' : 'subEarlier') : '') + ' \u203a'; };
+      var fast = 0, last = 0; // held down: whole seconds, then five at a time
       r.appendChild(N.ui.icon('check')); r.appendChild(N.el('span', '', N.t('subSync'))); r.appendChild(val); paint();
-      r.onnav = function (dir) { if (dir === 'left' || dir === 'right') { P.setSubOff((P.subOffV || 0) + 0.5 * ui.step(dir)); paint(); return true; } return false; };
+      r.onnav = function (dir) { if (dir === 'left' || dir === 'right') { var now = Date.now(); fast = now - last < 250 ? fast + 1 : 0; last = now; P.setSubOff((P.subOffV || 0) + (fast > 20 ? 5 : fast > 5 ? 1 : 0.5) * ui.step(dir)); paint(); return true; } return false; };
       r.onclick = function () { P.setSubOff(0); paint(); };
       w.appendChild(r);
       // color / brightness: left/right step, applied live; brightness stops at the ends, color wraps
