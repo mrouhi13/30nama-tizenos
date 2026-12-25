@@ -28,7 +28,7 @@
     var finished = false;
     function show() {
       if (finished || my !== token) return; finished = true;
-      L.className = 'bd' + (info.bleed ? ' bleed' : '') + ' kb' + (info.id % 4) + ' on';
+      L.className = 'bd' + (info.bleed ? ' bleed' : '') + ' on';
       stageEl.classList.toggle('has-bleed', !!info.bleed);
       if (old) {
         old.classList.remove('on'); old.classList.add('out');

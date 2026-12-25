@@ -212,6 +212,7 @@
       else if (heroes.length) N.nav.focus(playBtn, true);
       else if (cards[0]) N.nav.focus(cards[0][0], true);
       advT = setInterval(autoAdvance, 1000);
+      setTimeout(function () { if (!N.player.open) N.wp.findNew(); }, 8000); // after Home has settled
       tmSetup();
     }
 
@@ -531,13 +532,13 @@
             return render(post, st, lateP);
           }
           // items play right away; downloads are attached in place to the same objects (the player reads item.file.m3u8 when it starts)
-          dp.then(function (ents) { if (!dead && ents.length) try { N.direct.attach(items0, ents, isS); } catch (e) {} });
-          render(post, st, null);
+          render(post, st, null, dp.then(function (ents) { if (!dead && ents.length) try { N.direct.attach(items0, ents, isS); } catch (e) {} }));
         });
       }).catch(function (e) { if (!dead) errorView(root, e, function () { root.innerHTML = ''; root.appendChild(sk); load(); }); });
     }
     // lateP: promise of the items once the download links are in (the stream gave nothing playable); the Play button waits meanwhile
-    function render(post, st, lateP) {
+    // dlP: settles once the download links are attached; with files playing first, Play waits for it (at most 6 s)
+    function render(post, st, lateP, dlP) {
       root.removeChild(sk);
       var items = lateP ? [] : (st && st.hls ? st.hls.slice() : []), waiting = !!lateP, autoPending = false;
       items.sort(ui.epCmp);
@@ -566,7 +567,10 @@
       // backend continue_watching vs the local record: whichever is further into the title wins
       function pickStart() { resume = N.progress.pick(post.id, cw, items); startIdx = resume ? resume.idx : 0; }
       pickStart();
+      var dlWait = !!dlP && N.player.dlMode() === 'auto', queued = null;
+      if (dlWait) dlP.then(function () { dlWait = false; var q = queued; queued = null; if (q && !dead) play(q[0], q[1]); });
       function play(i, withResume) {
+        if (dlWait) { queued = [i, withResume]; N.toast(N.t('loading'), 2000); return; }
         // leaving for the player: remember where we were, and fully hide the episodes sheet (it would otherwise be drawn over the video)
         backToSheet = epsOpen; lastFocus = epsOpen ? null : N.nav.cur; if (epsOpen) { epMem[curS] = i; clearTimeout(swT); swT = null; hideEps(); }
         N.player.start(post, items, i, withResume ? resume : null);

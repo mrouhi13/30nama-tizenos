@@ -192,6 +192,43 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  await page.keyboard.press('Escape');await page.waitForTimeout(100);
  await check('nothing is reported while the next episode loads',()=>{const av=webapis.avplay,pr=av.prepareAsync,save=N.progress.save;let n=0;av.prepareAsync=()=>{};N.player.playIndex(1);N.progress.save=()=>{n++;};N.player.report();N.player.reportNow();N.progress.save=save;av.prepareAsync=pr;return {ok:n===0&&N.player.index===1,n};});
  await page.evaluate(()=>N.player.close());
+ // Playback that breaks: a controllable AVPlay. Timers for retries are shortened by patching setTimeout for this block only.
+ const br=await page.evaluate(async()=>{
+  const out={},S=N.store,wait=ms=>new Promise(r=>setTimeout(r,ms)),st=window.setTimeout,av0=webapis.avplay;let L=null,opened=[],seeks=[],paused=0,failLoad=0;
+  window.setTimeout=(f,ms,...a)=>st(f,[1000,3000,8000,15000].includes(ms)?20:ms,...a);
+  webapis.avplay=Object.assign({},av0,{open:u=>opened.push(u.split('/').pop()),setListener:l=>{L=l;},getDuration:()=>1000000,seekTo:(v)=>seeks.push(v/1000),pause:()=>paused++,getTotalTrackInfo:()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"ac-3"}'}],getCurrentStreamInfo:()=>[],prepareAsync:(ok,ko)=>failLoad-->0?ko('PLAYER_ERROR_CONNECTION_FAILED'):ok()});
+  const E=(h,n)=>({label:h+'p',default:'https://offline.invalid/'+n,direct:true,h,p:{h},a:'ok'}),film=()=>[{info:{},file:{m3u8:[{label:'1080p',default:'https://offline.invalid/s.m3u8'},E(2160,'a.2160p.X.mkv'),E(1080,'b.1080p.X.mkv')]}}];
+  const realEp=N.direct.realEp;N.direct.realEp=()=>Promise.resolve(null);
+  const begin=async(items,o)=>{opened=[];seeks=[];N.player.start(testPosts[0],items,0,o);await wait(60);};
+  const drop=async()=>{L.onerror('PLAYER_ERROR_CONNECTION_FAILED');L.onerror('again');await wait(80);};
+  S.del('dlMode');S.del('preferDl');S.del('qPref');
+  await begin(film());out.first4k=opened.join();
+  L.oncurrentplaytime(300000);await drop();out.sameFile=opened.join()+' '+seeks.join();
+  L.oncurrentplaytime(310000);failLoad=2;await drop();await wait(150);out.stillDown=opened.join()+' '+seeks[seeks.length-1];
+  failLoad=0;N.player.close();
+  await begin(film());L.oncurrentplaytime(200000);failLoad=99;await drop();await wait(600);out.gaveUp=[...new Set(opened)].join()+' '+!!N.player.dead;
+  failLoad=0;opened=[];N.player.togglePause();await wait(60);out.okAgain=opened.join()+' '+seeks[seeks.length-1]+' '+N.player.dead;N.player.close();
+  // away and back, paused stays paused
+  await begin(film());L.oncurrentplaytime(420000);N.player.togglePause();opened=[];
+  const hide=v=>{Object.defineProperty(document,'hidden',{value:v,configurable:true});document.dispatchEvent(new Event('visibilitychange'));};
+  hide(true);const saved=N.progress.get(1).time;hide(false);await wait(60);out.away=[opened.join(),seeks[seeks.length-1],saved,N.player.paused].join(' ');delete document.hidden;N.player.close();
+  // a film with only download files: in Continue Watching, and resumes
+  N.wp.clear();
+  await begin([{info:{},file:{m3u8:[E(2160,'only.2160p.mkv')]}}]);L.oncurrentplaytime(500000);N.player.close();await wait(50);
+  const cw=N.wp.cw([],[]);out.onlyFiles=cw.posts.map(p=>p.id).join()+' '+N.progress.pick(1,null,film()).time;
+  // subtitle timing carries over to the next episode of the same release, not to another; each keeps its own once set
+  S.del('subOff');const ep=(e,r)=>({info:{file_id:'q'+e,season:1,episode:e},file:{m3u8:[E(2160,'Show.S01E0'+e+'.Name'+e+'.2160p.WEB-DL-'+r+'.mkv')]}});
+  await begin([ep(1,'A'),ep(2,'A'),ep(3,'B')]);N.player.setSubOff(1);const off=[N.player.subOffV];for(const i of [1,2]){N.player.playIndex(i);await wait(40);off.push(N.player.subOffV);}
+  N.player.playIndex(1);await wait(40);N.player.setSubOff(0);N.player.playIndex(0);await wait(40);off.push(N.player.subOffV);out.subs=off.join();N.player.close();await wait(50);
+  // the whole episode list is asked for on the first and last report only
+  const call=N.api.call;let asked=0;N.api.call=(a,p)=>{if(a==='stream')asked++;return call(a,p);};
+  await begin([ep(1,'A')]);for(let t=1;t<6;t++){L.oncurrentplaytime(t*10000);N.player.report();await wait(10);}N.player.close();await wait(60);out.asked=asked;N.api.call=call;
+  // a finished series comes back with a new episode
+  const old=Date.now()-864e5;S.set('wpLocal',{77:{file_id:'5',time:990,duration:1000,season:1,episode:5,at:old}});S.set('wpPosts',{77:{id:77,title:{english:'T'},options:{is_series:true}}});
+  const before=N.wp.cw([],[]).raw.length;await N.wp.findNew();const c=N.wp.cw([],[]).raw[0];out.newEp=before+' '+(c&&c.continue_watching.season+'/'+c.continue_watching.episode);
+  N.direct.realEp=realEp;webapis.avplay=av0;window.setTimeout=st;N.wp.clear();return out;});
+ const brWant={first4k:'a.2160p.X.mkv',sameFile:'a.2160p.X.mkv,a.2160p.X.mkv 300',stillDown:Array(5).fill('a.2160p.X.mkv').join()+' 310',gaveUp:'a.2160p.X.mkv,b.1080p.X.mkv,s.m3u8 true',okAgain:'s.m3u8 200 null',away:'a.2160p.X.mkv 420 420 true',onlyFiles:'1 500',subs:'1,1,0,1',asked:2,newEp:'0 2/1'};
+ for(const k of Object.keys(brWant))assert(br[k]===brWant[k],lang+': broken playback and records, '+k,{got:br[k],want:brWant[k]});
  await page.close();
  }
  assert(errors.length===0,'No uncaught browser errors',errors);

@@ -27,8 +27,11 @@
           try { av.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', 15); } catch (e) {}
         }
         av.setListener({
-          onbufferingstart: function () { P.spin(true); },
-          onbufferingcomplete: function () { P.spin(false); },
+          onbufferingstart: function () {
+            P.spin(true); clearTimeout(P.stallT);
+            P.stallT = setTimeout(function () { if (P.open && !P.loading) P.onError('stalled'); }, 60000);
+          },
+          onbufferingcomplete: function () { P.spin(false); clearTimeout(P.stallT); },
           oncurrentplaytime: function (ms) { state.cur = ms / 1000; },
           onstreamcompleted: function () { P.onEnded(); },
           onevent: function () {},
@@ -77,6 +80,7 @@
       // (and some mute audio at 2x), so we try the value as given, and report failure so the caller can fall back to 1x.
       setSpeed: function (x) { try { av.setSpeed(x); return true; } catch (e) { return false; } },
       stop: function () {
+        clearTimeout(P.stallT);
         try { av.stop(); } catch (e) {}
         try { av.close(); } catch (e) {}
         $('avplayObj').style.display = 'none'; document.body.classList.remove('av'); document.documentElement.classList.remove('avh');
@@ -183,7 +187,7 @@
     return hls || (dl[0] && dl[0].url);
   };
   // download files setting: 'off' (not listed, unless there is no stream) | 'menu' (Quality menu only) | 'auto' (play best file first)
-  P.dlMode = function () { var v = N.store.get('dlMode', null); if (v === null) v = N.store.get('preferDl', false) === true ? 'auto' : 'menu'; return v; };
+  P.dlMode = function () { var v = N.store.get('dlMode', null); if (v === null) v = N.store.get('preferDl', true) === false ? 'menu' : 'auto'; return v; }; // default: the best file first, as 4K comes only as a file
   // Quality menu entries: {url, label, key} key = value saved as qPref when picked (null = don't save); max marks the "Max" row
   P.qualities = function (item) {
     var m = item && item.file && item.file.m3u8, out = [], mx = P.directOrder(m, 'max')[0], tiers = [];
@@ -234,15 +238,21 @@
       P.subCache[u] = P.parseVTT(t); if (P.subLang === lang) P.cues = P.subCache[u];
     }).catch(function () { N.toast(N.t('subFailed')); });
   };
-  // subtitle sync offset (s, + = subtitles later), remembered per title + source (stream vs each download file)
+  // subtitle sync offset (s, + = subtitles later), remembered per title + source (stream vs each download file), and for the
+  // whole series per release (from the resolution on, file names match across episodes): an episode without its own uses that
   function offKey() {
     var item = P.items[P.index], id = (item && item.info && item.info.file_id) || '';
     return id + '|' + (P.curDirect ? decodeURIComponent(String(P.curUrl || '').split(/[?#]/)[0].split('/').pop()) : 'hls');
   }
-  P.subOff = function () { return Number((N.store.get('subOff', {}) || {})[offKey()]) || 0; };
+  function offSeries() {
+    var r = /(2160|1080|720|480)p.*$/i.exec(P.curDirect ? N.direct.fname(P.curUrl) : '');
+    return P.items.length > 1 && P.post ? 's' + P.post.id + '|' + (P.curDirect ? (r ? r[0] : 'file') : 'hls') : '';
+  }
+  P.subOff = function () { var m = N.store.get('subOff', {}) || {}, v = m[offKey()]; return Number(v === undefined ? m[offSeries()] : v) || 0; };
   P.setSubOff = function (v) {
-    var m = N.store.get('subOff', {}) || {}, k = offKey(); v = Math.round(v * 10) / 10;
-    delete m[k]; if (v) m[k] = v;
+    var m = N.store.get('subOff', {}) || {}, k = offKey(), s = offSeries(); v = Math.round(v * 10) / 10;
+    delete m[k]; if (v || s) m[k] = v;
+    if (s) { delete m[s]; m[s] = v; }
     var ks = Object.keys(m); while (ks.length > 300) delete m[ks.shift()];
     N.store.set('subOff', m); P.subOffV = v; renderSub(P.be ? P.be.time() : 0);
   };
@@ -275,7 +285,7 @@
   P.spin = function (on) { $('player-spin').classList.toggle('hidden', !on); };
   P.start = function (post, items, index, resume) {
     if (N.rail && N.rail.open) N.rail.close(false);
-    P.post = post; P.items = items; P.resume = resume || null; P.open = true;
+    P.post = post; P.items = items; P.resume = resume || null; P.open = true; P.looked = null;
     $('player').classList.remove('hidden');
     $('subtitle').style.fontSize = N.store.get('subSize', 46) + 'px'; $('subtitle').style.color = P.subColor();
     document.body.classList.add('playing');
@@ -293,7 +303,9 @@
     o = o || {};
     var item = P.items[i]; if (!item) return;
     P.reportNow();
-    clearTimeout(P.reportT);
+    clearTimeout(P.reportT); clearTimeout(P.retryT); P.retryT = null; P.dead = null;
+    if (!o.tries) P.played = false;
+    P.tries = o.tries || 0;
     if (P.be) P.be.stop();
     P.loading = true; // the stopped player keeps its last position: report nothing until the new one has loaded
     if (!o.keepFail) P.failed = {};
@@ -305,7 +317,7 @@
     if (!m3u8 || typeof m3u8 !== 'string') { var raw = ''; try { raw = JSON.stringify(item.file && item.file.m3u8).slice(0, 160); } catch (e) {} N.toast(N.t('noStream') + ' ' + raw, 6000); return P.close(); }
     // download file: make sure it really holds this episode (some uploads carry the wrong SxxEyy); swap to the right file, or skip it
     if (isDirectUrl(m3u8) && !o.verified) {
-      var tok = P.vTok = {}; P.spin(true);
+      var tok = P.vTok = {}; P.vOpt = o; P.spin(true);
       N.direct.resolve(P.items, i, m3u8).then(function (u) {
         if (P.vTok !== tok || !P.open) return;
         var ok = !!u; // resolve's answer is already checked; the next pick after a skip is not
@@ -329,7 +341,8 @@
     P.loadT = setTimeout(function () { if (P.be === be0 && P.loading) P.onError('timeout'); }, P.curDirect ? 45000 : 25000);
     P.loading = true;
     try { P.be.load(m3u8, start, function () {
-      P.loading = false; clearTimeout(P.loadT);
+      P.loading = false; P.played = true; clearTimeout(P.loadT);
+      if (o.paused) { P.paused = true; P.be.pause(); }
       var subs = availableSubs(item);
       var want = P.subLang; if (want !== 'off' && subs.indexOf(want) < 0) want = 'off';
       P.setSub(want); P.applySpeed(P.speed, true); P.showOsd();
@@ -356,7 +369,8 @@
     if (!P.open) return;
     // a throw here would leave P.open set and every later Back stuck on a dead player
     try { P.reportNow(); } catch (e) {}
-    clearInterval(P.hbTimer); clearInterval(P.tickTimer); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.loadT); clearTimeout(P.reportT);
+    clearInterval(P.hbTimer); clearInterval(P.tickTimer); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.loadT); clearTimeout(P.reportT); clearTimeout(P.retryT);
+    P.retryT = P.dead = P.away = P.vTok = null;
     try { if (P.be) P.be.stop(); } catch (e) {}
     P.be = null; P.loading = false;
     P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip(); setBtn(-1);
@@ -366,10 +380,23 @@
     N.nav.popHandler(P.onKey);
     if (N.onPlayerClosed) N.onPlayerClosed();
   };
+  function posNow() { return (!P.loading && P.be && P.be.time()) || P.loadStart || 0; }
+  var RETRY_MS = [1000, 3000, 8000, 15000];
   P.onError = function (m) {
+    if (!P.open || P.retryT || P.away) return;
+    // a dropped connection: the same file again, at the same place, before anything else. One that never played gets one more try
+    if (!P.loading && P.be && P.be.time() - P.loadStart > 60) P.tries = 0;
+    if (P.tries < (P.played ? RETRY_MS.length : /connection|network|manifestLoad|stalled/i.test(m) ? 1 : 0) && m !== 'no playable audio') {
+      var again = { url: P.curUrl, start: posNow(), keepSub: true, keepFail: true, verified: true, tries: P.tries + 1 };
+      P.reportNow(); clearTimeout(P.loadT); P.loading = true;
+      if (P.played && !P.tries) N.toast(N.t('reconnecting'), 3000);
+      P.retryT = setTimeout(function () { P.retryT = null; again.paused = P.paused; P.playIndex(P.index, again); }, RETRY_MS[P.tries]);
+      if (P.be) P.be.stop();
+      P.spin(true); return;
+    }
     // a direct file failed: try the next download file (same height first, each URL once), then fall back to the best HLS entry at the same position
     if (P.open && P.curDirect) {
-      var item = P.items[P.index], t = Math.max((P.be && P.be.time()) || 0, P.loadStart || 0), cm = item && item.file && item.file.m3u8, fh = 0;
+      var item = P.items[P.index], t = posNow(), cm = item && item.file && item.file.m3u8, fh = 0;
       P.failed[trim(P.curUrl)] = 1;
       if (cm instanceof Array) cm.forEach(function (e) { if (e && e.direct && trim(e['default'] || e.url || '') === trim(P.curUrl)) fh = e.h || 0; });
       var nx = P.directOrder(cm), same = nx.filter(function (x) { return (x.e.h || 0) === fh; });
@@ -381,7 +408,20 @@
         P.playIndex(P.index, { url: trim(u), start: t, keepSub: true }); return;
       }
     }
-    P.loading = false; clearTimeout(P.loadT); N.toast(N.t('playErr') + ': ' + m, 6000); P.spin(false); P.showOsd(); };
+    P.dead = { url: P.curUrl, start: posNow(), keepSub: true, verified: true }; // OK starts it again from here
+    P.loading = true; clearTimeout(P.loadT); if (P.be) P.be.stop();
+    N.toast(N.t('playErr') + ': ' + m + '. ' + N.t('okRetry'), 8000); P.spin(false); P.showOsd();
+  };
+  // Home or another app: the TV takes the video decoder away. Save the place, let go, and start again there on the way back
+  document.addEventListener('visibilitychange', function () {
+    if (!P.open) return;
+    if (document.hidden) {
+      if (P.away) return;
+      P.away = P.vTok ? P.vOpt : { url: P.curUrl, start: posNow(), keepSub: true, keepFail: true, verified: true, paused: P.paused };
+      P.reportNow(); P.vTok = null; clearTimeout(P.loadT); clearTimeout(P.retryT); P.retryT = null; P.loading = true;
+      if (P.be) P.be.stop();
+    } else if (P.away) { var a = P.away; P.away = null; P.closeMenu(true); P.playIndex(P.index, a); }
+  });
   P.onEnded = function () { if (P.index + 1 < P.items.length) P.playIndex(P.index + 1); else P.close(); };
 
   /* ---------- progress reporting (observer) ---------- */
@@ -409,9 +449,13 @@
     var info = item.info || {}, u = N.session.user || {};
     try { N.progress.save(info.post_id || (P.post && P.post.id), item, P.be.time(), P.be.duration()); } catch (e) {}
     if (!N.isLoggedIn()) return;
-    if (info.file_id === undefined || info.file_id === null || info.file_id === '') return; // synthesized from download links: nothing to report against
     var time = Math.floor(P.be.time()), duration = Math.floor(P.be.duration());
     if (!isFinite(time) || !isFinite(duration) || time < 1 || duration <= 0) return;
+    var next = (P.items[P.index + 1] || {}).info; // read now: the report may be sent once another episode plays
+    if (info.file_id === undefined || info.file_id === null || info.file_id === '') { // from download links: nothing to report against
+      if (P.post) N.wp.note({ post_id: P.post.id, time: time, duration: duration }, info, P.post, next);
+      return;
+    }
     var p = {
       post_id: info.post_id || (P.post && P.post.id), file_id: info.file_id,
       user_id: u.user_id || u.id || '', time: time, duration: duration,
@@ -422,10 +466,10 @@
     // N.wp.sync reads the server's value before storing ours. Reports stay in order on one chain; a heartbeat
     // that finds the previous one still syncing is dropped (the next comes soon), final reports always queue.
     if (wpBusy && !final) return;
-    var next = (P.items[P.index + 1] || {}).info; // read now: the report may be sent once another episode plays
+    var look = !!final || P.looked !== p.file_id; P.looked = p.file_id;
     wpBusy++;
     function send() { wpBusy--; sendReport(p, !!final, 0); }
-    wpChain = wpChain.then(function () { return N.wp.sync(p, info, P.post, next); }).then(send, send);
+    wpChain = wpChain.then(function () { return N.wp.sync(p, info, P.post, next, look); }).then(send, send);
   };
   P.reportNow = function () { if (P.be && P.be.time() > 1) P.report(true); };
 
@@ -451,12 +495,14 @@
     var t = P.be.time(), d = P.be.duration(), tt = t;
     renderSub(t);
     if (P.seekAcc && d) tt = Math.max(0, Math.min(d, t + P.seekAcc));
-    var x = drawScrub(tt, d, P.be.buffered());
-    setT('osd-t1', N.fmtTime(tt)); setT('osd-t2', d ? '-' + N.fmtTime(Math.max(0, d - tt)) : '');
-    setT('osd-clock', clockNow());
-    if (P.seekAcc) {
-      setT('bub-t', N.fmtTime(tt)); setT('bub-d', (P.seekAcc > 0 ? '+' : '-') + fmtDelta(Math.abs(P.seekAcc)));
-      $('scrub').querySelector('.bubble').style.transform = 'translateX(' + x.toFixed(1) + 'px)';
+    if (!$('osd').classList.contains('off')) { // hidden: nothing to redraw over the video
+      var x = drawScrub(tt, d, P.be.buffered());
+      setT('osd-t1', N.fmtTime(tt)); setT('osd-t2', d ? '-' + N.fmtTime(Math.max(0, d - tt)) : '');
+      setT('osd-clock', clockNow());
+      if (P.seekAcc) {
+        setT('bub-t', N.fmtTime(tt)); setT('bub-d', (P.seekAcc > 0 ? '+' : '-') + fmtDelta(Math.abs(P.seekAcc)));
+        $('scrub').querySelector('.bubble').style.transform = 'translateX(' + x.toFixed(1) + 'px)';
+      }
     }
     var o = (P.items[P.index] || {}).options || {}, show = null;
     var isS = tn(o.intro_end) > 0 && t >= tn(o.intro_start) && t < tn(o.intro_end) - 1;
@@ -506,8 +552,9 @@
     if (btnAt >= 0) { var at = 0; btns.forEach(function (b, k) { if (b.key === was) at = k; }); setBtn(at); }
   }
   P.showOsd = function () {
+    var was = $('osd').classList.contains('off');
     drawBtns();
-    $('osd').classList.remove('off'); $('player').classList.add('osd-on'); $('scrub').classList.toggle('act', btnAt < 0); clearTimeout(P.osdTimer);
+    $('osd').classList.remove('off'); if (was) P.tick(); $('player').classList.add('osd-on'); $('scrub').classList.toggle('act', btnAt < 0); clearTimeout(P.osdTimer);
     P.osdTimer = setTimeout(function () {
       if (!P.paused && !P.menuOpen && !epsOpen) { setBtn(-1); $('osd').classList.add('off'); $('player').classList.remove('osd-on'); $('scrub').classList.remove('act'); }
     }, 4000);
@@ -527,6 +574,7 @@
   };
   P.togglePause = function () {
     if (!P.be) return;
+    if (P.dead) { P.playIndex(P.index, P.dead); return; }
     P.paused = !P.paused;
     if (P.paused) P.be.pause(); else P.be.play();
     P.glyph(P.paused ? 'pause' : 'play');

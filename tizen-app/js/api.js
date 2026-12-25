@@ -360,7 +360,7 @@
      wpLocal = what we last reported per post, wpServer = what the server last returned; both carry `at`, the time that value
      last changed (for the server: when we first saw it). Details resumes from whichever is newer. */
   var wp = N.wp = {}, WP_MAX = 100;
-  function wpRec(c, at) { return { file_id: String(c.file_id), time: Number(c.time) || 0, duration: Number(c.duration) || 0, at: at }; }
+  function wpRec(c, at) { return { file_id: c.file_id === undefined || c.file_id === null ? '' : String(c.file_id), time: Number(c.time) || 0, duration: Number(c.duration) || 0, at: at }; }
   function wpSame(a, b) { return !!(a && b) && String(a.file_id) === String(b.file_id) && Math.floor(Number(a.time) || 0) === Math.floor(Number(b.time) || 0); }
   function wpPut(key, postId, rec) {
     var m = N.store.get(key, {}), ids = Object.keys(m);
@@ -393,17 +393,43 @@
   // record the server's current value first, so the local record written after it is always the newer one.
   // `info` (season/episode) and `post` are only kept locally, never sent with the report.
   // `next`: the info of the episode after it, shown once this one is finished.
-  wp.sync = function (p, info, post, next) {
-    return timeout(api.call('stream', { post_id: p.post_id, free_stream: 0 }, { noRetry: true }), 5000, 'stream').then(function (j) {
+  // look: ask the server first. Only the first and last report of a playback do: the answer lists every episode, too much to fetch every 10 s
+  wp.sync = function (p, info, post, next, look) {
+    return (look ? timeout(api.call('stream', { post_id: p.post_id, free_stream: 0 }, { noRetry: true }), 5000, 'stream').then(function (j) {
       if (j && j.success && j.result) wp.observe(p.post_id, j.result.continue_watching);
-    }).catch(function () {}).then(function () {
+    }).catch(function () {}) : Promise.resolve()).then(function () { wp.note(p, info, post, next); });
+  };
+  // our own record alone; titles with only download files have no file_id to report to the server
+  wp.note = function (p, info, post, next) {
       var rec = wpRec(p, Date.now());
       if (info && info.season) rec.season = info.season;
       if (info && info.episode) rec.episode = info.episode;
-      if (next && next.file_id) rec.next = { file_id: String(next.file_id), time: 0, duration: 0, season: next.season, episode: next.episode };
+      if (next) rec.next = wpNext(next);
       wpPut('wpLocal', p.post_id, rec);
       wpSavePost(post);
-    });
+  };
+  function wpNext(i) { var r = wpRec({ file_id: i.file_id }, 0); r.season = i.season; r.episode = i.episode; return r; }
+  /* A series watched to its last episode leaves Continue Watching; look now and then whether a newer one is out, and let it
+     come back (on the next Home). One title at a time, at most 5 an hour, each at most twice a day. */
+  var wpNewAt = 0, HALF_DAY = 432e5;
+  wp.findNew = function () {
+    var now = Date.now(), loc = N.store.get('wpLocal', {}), saved = N.store.get('wpPosts', {});
+    if (!N.isLoggedIn() || now - wpNewAt < 36e5) return Promise.resolve();
+    wpNewAt = now;
+    var ids = Object.keys(loc).filter(function (id) {
+      var l = loc[id]; return saved[id] && (saved[id].options || {}).is_series && l.episode && !wpShow(l) && now - (l.chk || l.at) > HALF_DAY;
+    }).sort(function (a, b) { return loc[b].at - loc[a].at; }).slice(0, 5);
+    return ids.reduce(function (chain, id) {
+      return chain.then(function () { return api.cached('stream', { post_id: id, free_stream: 0 }, api.P.stream); }).then(function (st) {
+        var its = ((st && st.hls) || []).filter(N.player.hasHls);
+        return its.length ? its : N.direct.fetch({ id: id }, true).then(function (e) { if (e.failed) throw new Error('download'); return N.direct.synth(e, true); });
+      }).then(function (its) {
+        var m = N.store.get('wpLocal', {}), l = m[id]; if (!l || l.at !== loc[id].at) return; // watched or removed meanwhile
+        its = its.filter(function (it) { return wpEp(it.info || {}) > wpEp(l); }).sort(N.ui.epCmp);
+        if (its.length) l.next = wpNext(its[0].info); else l.chk = now;
+        N.store.set('wpLocal', m);
+      }).catch(function () {});
+    }, Promise.resolve());
   };
   wp.pick = function (postId, c) {
     wp.observe(postId, c);

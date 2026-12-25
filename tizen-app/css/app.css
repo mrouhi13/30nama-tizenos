@@ -48,17 +48,7 @@ body.playing #stage{display:none}
 #stage .bd.out{transition-delay:100ms}
 #stage .bd.bleed{left:auto;right:0;width:720px;object-fit:cover}
 html[dir=rtl] #stage .bd.bleed{right:auto;left:0}
-#stage .bd.kb0{animation:kb0 24s linear infinite alternate}
-#stage .bd.kb1{animation:kb1 24s linear infinite alternate}
-#stage .bd.kb2{animation:kb2 24s linear infinite alternate}
-#stage .bd.kb3{animation:kb3 24s linear infinite alternate}
-#stage .bd.bleed{animation:none}
-body.calm #stage .bd{animation:none!important}
 /* Gentler Ken Burns — less GPU scale on 2018 SoCs */
-@keyframes kb0{from{transform:scale(1.02) translate(0,0)}to{transform:scale(1.06) translate(-0.8%,-0.5%)}}
-@keyframes kb1{from{transform:scale(1.06) translate(-0.5%,0)}to{transform:scale(1.02) translate(0.5%,-0.5%)}}
-@keyframes kb2{from{transform:scale(1.02) translate(0.5%,0.5%)}to{transform:scale(1.05) translate(-0.5%,0)}}
-@keyframes kb3{from{transform:scale(1.05) translate(0,-0.5%)}to{transform:scale(1.02) translate(0,0.5%)}}
 .bleed-mask{position:absolute;top:0;right:0;width:720px;height:1080px;background:linear-gradient(to right,#0e1016 0,rgba(14,16,22,0) 360px);opacity:0}
 html[dir=rtl] .bleed-mask{right:auto;left:0;background:linear-gradient(to left,#0e1016 0,rgba(14,16,22,0) 360px)}
 #stage.has-bleed .bleed-mask{opacity:1}
@@ -769,7 +759,6 @@ html[dir=rtl] .rv-hint{margin-left:0;margin-right:28px}
 .modal.show,.rv-sheet.show{visibility:visible}
 
 /* ---------- lite mode (body.lite): same layout, cheaper pixels ---------- */
-body.lite #stage .bd{animation:none!important}
 body.lite .card::before{display:none}
 body.lite .logo{filter:none}
 body.lite .card .im,body.lite .uimg{transition-duration:120ms}

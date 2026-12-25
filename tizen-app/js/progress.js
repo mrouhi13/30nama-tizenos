@@ -20,7 +20,7 @@
     var i, info;
     if (r.file_id !== undefined && r.file_id !== null && r.file_id !== '') for (i = 0; i < items.length; i++) { info = items[i].info; if (info && String(info.file_id) === String(r.file_id)) return i; }
     if (r.episode !== undefined && r.episode !== null) for (i = 0; i < items.length; i++) { info = items[i].info || {}; if (String(info.episode) === String(r.episode) && String(info.season || 1) === String(r.season || 1)) return i; }
-    return -1;
+    return items.length === 1 && !r.episode ? 0 : -1; // a film with only download files has neither
   }
   // backend: continue_watching (or null); items sorted in episode order. Returns {file_id, time, duration, idx} or null.
   W.pick = function (postId, backend, items) {
