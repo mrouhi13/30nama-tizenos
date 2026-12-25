@@ -37,9 +37,10 @@
         av.setListener({
           onbufferingstart: function () {
             P.spin(true); clearTimeout(P.stallT);
+            if (!P.loading && !P.bufAt) { P.bufAt = Date.now(); P.bufN++; }
             P.stallT = setTimeout(function () { if (P.open && !P.loading) P.onError('stalled'); }, 60000);
           },
-          onbufferingcomplete: function () { P.spin(false); clearTimeout(P.stallT); },
+          onbufferingcomplete: function () { P.spin(false); clearTimeout(P.stallT); if (P.bufAt) { P.bufMs += Date.now() - P.bufAt; P.bufAt = 0; } },
           oncurrentplaytime: function (ms) { if (!busy) state.cur = ms / 1000; },
           onstreamcompleted: function () { P.onEnded(); },
           onevent: function () {},
@@ -82,6 +83,19 @@
           }
         } catch (e) {}
         return out;
+      },
+      // for the stats: what the TV itself reports ('0' = it doesn't know)
+      info: function () {
+        var o = { net: 0 };
+        try {
+          av.getCurrentStreamInfo().forEach(function (s) {
+            var x = JSON.parse(s.extra_info);
+            if (s.type === 'VIDEO') o.video = { codec: x.fourCC, w: +x.Width, h: +x.Height, rate: +x.Bit_rate || 0 };
+            if (s.type === 'AUDIO') o.audio = { codec: x.fourCC, ch: +x.channels, hz: +x.sample_rate, rate: +x.bit_rate || 0, lang: x.language };
+          });
+        } catch (e) {}
+        try { o.net = +av.getStreamingProperty('CURRENT_BANDWIDTH') || 0; } catch (e) {}
+        return o;
       },
       setAudio: function (id) { try { av.setSelectTrack('AUDIO', id); } catch (e) {} },
       // Speed: AVPlay's setSpeed() is documented for integer factors only (-8..8). Many models throw on 1.25/1.5
@@ -131,6 +145,7 @@
         if (!hls || !hls.audioTracks) return [];
         return hls.audioTracks.map(function (t, i) { return { id: i, label: langName(t.lang) || t.name || ('Track ' + (i + 1)) }; });
       },
+      info: function () { return { video: { w: v.videoWidth, h: v.videoHeight, rate: 0 }, net: 0 }; },
       setAudio: function (id) { if (hls) hls.audioTrack = id; },
       setSpeed: function (x) { try { v.playbackRate = x; v.defaultPlaybackRate = x; return true; } catch (e) { return false; } },
       stop: function () {
@@ -293,7 +308,7 @@
   P.spin = function (on) { $('player-spin').classList.toggle('hidden', !on); };
   P.start = function (post, items, index, resume) {
     if (N.rail && N.rail.open) N.rail.close(false);
-    P.post = post; P.items = items; P.resume = resume || null; P.open = true; P.looked = null;
+    P.post = post; P.items = items; P.resume = resume || null; P.open = true; P.looked = null; P.setStats(P.statsOn);
     $('player').classList.remove('hidden');
     $('subtitle').style.fontSize = N.store.get('subSize', 46) + 'px'; $('subtitle').style.color = P.subColor();
     document.body.classList.add('playing');
@@ -312,7 +327,8 @@
     var item = P.items[i]; if (!item) return;
     P.reportNow();
     clearTimeout(P.reportT); clearTimeout(P.retryT); P.retryT = null; P.dead = null;
-    if (!o.tries) P.played = false;
+    if (!o.tries) { P.played = false; P.bufN = P.bufMs = P.lost = 0; }
+    P.bufAt = 0;
     P.tries = o.tries || 0;
     if (P.be) P.be.stop();
     P.loading = true; // the stopped player keeps its last position: report nothing until the new one has loaded
@@ -378,7 +394,7 @@
     // a throw here would leave P.open set and every later Back stuck on a dead player
     try { P.reportNow(); } catch (e) {}
     clearInterval(P.hbTimer); clearInterval(P.tickTimer); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.loadT); clearTimeout(P.reportT); clearTimeout(P.retryT);
-    P.retryT = P.dead = P.away = P.vTok = null;
+    P.retryT = P.dead = P.away = P.vTok = null; clearInterval(statT); $('stats').classList.add('hidden');
     try { if (P.be) P.be.stop(); } catch (e) {}
     P.be = null; P.loading = false;
     P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip(); setBtn(-1);
@@ -396,7 +412,7 @@
     if (!P.loading && P.be && P.be.time() - P.loadStart > 60) P.tries = 0;
     if (P.tries < (P.played ? RETRY_MS.length : /connection|network|manifestLoad|stalled/i.test(m) ? 1 : 0) && m !== 'no playable audio') {
       var again = { url: P.curUrl, start: posNow(), keepSub: true, keepFail: true, verified: true, tries: P.tries + 1 };
-      P.reportNow(); clearTimeout(P.loadT); P.loading = true;
+      P.reportNow(); clearTimeout(P.loadT); P.loading = true; P.lost++;
       if (P.played && !P.tries) N.toast(N.t('reconnecting'), 3000);
       P.retryT = setTimeout(function () { P.retryT = null; again.paused = P.paused; P.playIndex(P.index, again); }, RETRY_MS[P.tries]);
       if (P.be) P.be.stop();
@@ -633,6 +649,46 @@
     if (force) unState = null; else if (unState) unState.dismissed = true;
   };
 
+  /* ---------- stats for nerds: only what the TV reports, what the file's name and size say, and our own counts ---------- */
+  var statT = null, statRows = {};
+  var CODEC = { 'video/x-h265': 'HEVC', 'video/x-h264': 'H.264', 'video/x-av1': 'AV1', 'video/x-vp9': 'VP9', 'audio/x-ac3': 'Dolby Digital', 'audio/x-eac3': 'Dolby Digital Plus', 'audio/x-opus': 'Opus', 'audio/x-flac': 'FLAC' };
+  var CH = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' };
+  function mbps(b) { return (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' Mbps'; }
+  function join(a) { return a.filter(function (x) { return x; }).join(' · '); }
+  function codec(c, ch) { return c === 'audio/mpeg' ? (ch > 2 ? 'AAC' : 'AAC/MP3') : CODEC[c] || String(c || '').replace(/^(video|audio)\/(x-)?/, ''); }
+  P.statLines = function () {
+    var i = P.be.info(), v = i.video, a = i.audio, d = P.be.duration(), m = ((P.items[P.index] || {}).file || {}).m3u8, e = null, z, avg = 0;
+    if (m instanceof Array) m.forEach(function (x) { if (trim(entryUrl(x) || '') === P.curUrl) e = x; });
+    // a file's bitrate is unknown to the TV: its size over its length is the average
+    if (P.curDirect && d && e && (z = /^([\d.]+) (GB|MB)$/.exec(e.size || ''))) avg = z[1] * (z[2] === 'GB' ? 1073741824 : 1048576) * 8 / d;
+    return [
+      [P.curDirect ? 'stFile' : 'stStream', (e && e.label) || 'HLS'],
+      ['stVideo', v && v.w ? join([codec(v.codec), v.w + '×' + v.h]) : ''],
+      ['stAudio', a ? join([codec(a.codec, a.ch), CH[a.ch] || (a.ch ? a.ch + ' ch' : ''), a.hz ? a.hz / 1000 + ' kHz' : '', a.lang && langName(a.lang)]) : ''],
+      ['stRate', v && v.rate ? mbps(v.rate) : avg ? mbps(avg) + ' (' + N.t('stAvg') + ')' : ''],
+      ['stNet', i.net ? mbps(i.net) : ''],
+      ['stBuf', P.bufN + '× · ' + ((P.bufMs + (P.bufAt ? Date.now() - P.bufAt : 0)) / 1000).toFixed(1) + ' s'],
+      ['stRetry', P.lost ? String(P.lost) : '']
+    ];
+  };
+  function drawStats() {
+    if (!P.be || P.loading) return;
+    P.statLines().forEach(function (l, k) {
+      var r = statRows[k], t = N.t(l[0]);
+      if (r.l._t !== t) r.l.textContent = r.l._t = t;
+      if (r.v._t !== l[1]) { r.v.textContent = r.v._t = l[1]; r.el.classList.toggle('hidden', !l[1]); }
+    });
+  }
+  P.setStats = function (on) {
+    P.statsOn = !!on; clearInterval(statT); $('stats').classList.toggle('hidden', !on);
+    if (!on) return;
+    if (!statRows[0]) for (var k = 0; k < 7; k++) {
+      var r = statRows[k] = { el: N.el('div', 'hidden'), l: N.el('span'), v: N.el('bdi') };
+      r.el.appendChild(r.l); r.el.appendChild(r.v); $('stats').appendChild(r.el);
+    }
+    drawStats(); statT = setInterval(drawStats, 2000);
+  };
+
   /* ---------- menu (audio / subs) : end-side sheet ---------- */
   // Up menu: a row of icon tabs (quality, audio, speed, subtitles); the focused tab shows its options below.
   P.openMenu = function (key) { // key: open on that tab, in its options
@@ -690,6 +746,7 @@
       stepRow(N.t('subColor'), P.subColors(), function () { return N.store.get('subColor', '#ffffff'); }, function (v) { N.store.set('subColor', v); recolor(); }, true);
       stepRow(N.t('subBright'), P.subDims(), P.subDimGet, function (v) { N.store.set('subDim', v); recolor(); }, false);
     });
+    tab('stats', 'info', N.t('stats'), opts([false, true].map(function (x) { return { id: x, label: N.t(x ? 'on' : 'off'), sel: !!P.statsOn === x }; }), function (o) { P.setStats(o.id); }));
 
     function show(t) {
       if (cur === t) return; cur = t; P.menuTab = t.key;

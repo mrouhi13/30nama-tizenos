@@ -234,6 +234,15 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  // the server's Continue Watching answers after Home is drawn from the TV's own records: its titles join the row
  await page.evaluate(()=>{const get=N.api.get;N.store.set('wpLocal',{9:{file_id:'z',time:300,duration:1000,at:Date.now()}});N.store.set('wpPosts',{9:testPosts[8]});N.api.get=(a,q)=>a==='continue_watching'?new Promise(r=>setTimeout(()=>r({posts:[Object.assign({},testPosts[8],{data:{id:9,time:200}}),Object.assign({},testPosts[4],{data:{id:5,time:450,progress:'25',season:2,episode:3}})]}),900)):get(a,q);N.api.drop('continue_watching');N.go('home',{},{reset:true});});await page.waitForTimeout(2200);
  await check('late Continue Watching titles join the row',()=>{const c=[...document.querySelectorAll('.home .card.k-land')];return {ok:c.map(x=>x._post.id).join()==='9,5'&&c[1]._x>c[0]._x,ids:c.map(x=>x._post.id)};});
+ // Stats for nerds: switched on from the player's menu, only known values shown, gone with the film and when switched off
+ await page.evaluate(()=>{Object.assign(webapis.avplay,{getDuration:()=>7171000,getCurrentStreamInfo:()=>[{type:'VIDEO',extra_info:'{"fourCC":"video/x-h265","Width":"3840","Height":"1594","Bit_rate":"0"}'},{type:'AUDIO',extra_info:'{"language":"","channels":"6","sample_rate":"48000","bit_rate":"0","fourCC":"audio/mpeg"}'}],getTotalTrackInfo:()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"audio/mpeg"}'}],getStreamingProperty:()=>'30161432'});
+  N.player.start(testPosts[0],[{info:{},file:{m3u8:[{label:'2160p · HEVC · WEB-DL · MKV · 5.34 GB',size:'5.34 GB',default:'https://offline.invalid/a.2160p.mkv',direct:true,h:2160,p:{h:2160},a:'ok'}]}}],0);});await page.waitForTimeout(400);
+ await check('stats are off at first',()=>({ok:document.getElementById('stats').offsetWidth===0}));
+ await page.keyboard.press('ArrowUp');await page.waitForTimeout(100);await page.evaluate(()=>{const t=[...document.querySelectorAll('.pmt')];N.nav.focus(t[t.length-1]);});
+ await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');await page.waitForTimeout(300);await page.screenshot({path:path.join(out,lang+'-stats-menu.png')});await page.keyboard.press('Enter');await page.waitForTimeout(500);await page.screenshot({path:path.join(out,lang+'-stats.png')});
+ await check('stats show what the player reports',()=>{const e=document.getElementById('stats'),r=e.getBoundingClientRect(),v=[...e.children].filter(x=>!x.classList.contains('hidden')).map(x=>x.lastChild).map(x=>x.textContent),want=['2160p · HEVC · WEB-DL · MKV · 5.34 GB','HEVC · 3840×1594','AAC · 5.1 · 48 kHz','6.4 Mbps ('+N.t('stAvg')+')','30 Mbps','0× · 0.0 s'];return {ok:JSON.stringify(v)===JSON.stringify(want)&&r.left>=95&&r.right<=1825&&!N.player.menuOpen,v,r};});
+ await page.evaluate(()=>{N.player.close();});await check('stats go away with the film',()=>({ok:document.getElementById('stats').classList.contains('hidden')&&N.player.statsOn}));
+ await page.evaluate(()=>N.player.setStats(false));
  await page.close();
  }
  assert(errors.length===0,'No uncaught browser errors',errors);
