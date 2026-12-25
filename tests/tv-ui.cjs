@@ -140,6 +140,19 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  await page.evaluate(()=>N.go('mylist',{}, {reset:true}));await page.waitForSelector('.ggrid .card');await page.waitForTimeout(350);
  await page.keyboard.press('ArrowDown');
  await check('My List retains seven-column navigation after the merge',()=>{const a=[...document.querySelectorAll('.ggrid .card')];return {ok:a.length===17&&N.nav.cur===a[7]&&a[6]._cell.offsetTop===a[0]._cell.offsetTop&&a[7]._cell.offsetTop>a[0]._cell.offsetTop,count:a.length,index:a.indexOf(N.nav.cur)};});
+ // 30nama's own answers: every shape My List can come in, the subscription's end as an object, progress under `data`.
+ const shapes=await page.evaluate(async()=>{
+  const get=N.api.get,out={},p=id=>({id,title:{english:'T'+id}}),ids={watchlist:{post:[7,8]},favorite:{post:[]}};
+  const run=async(name,list,mine)=>{N.api.drop('user_list');N.api.drop('single');N.api.get=(a,q)=>a==='user_list'?(list instanceof Error?Promise.reject(list):Promise.resolve(list)):a==='user_mylist'?(mine instanceof Error?Promise.reject(mine):Promise.resolve(mine)):a==='single'?Promise.resolve(p(q.post_id)):get(a,q);
+   out[name]=await N.lib.list('watchlist',1).then(r=>r.posts.map(x=>String(x.id)).join(),e=>'error '+e.message);};
+  await run('array',{posts:[p(1),null,p(2)]},ids);await run('keyed',{posts:{0:p(1),2:p(3)}},ids);await run('null',null,ids);
+  await run('failed',new Error('boom'),ids);await run('empty',null,{watchlist:{post:[]}});await run('down',new Error('boom'),new Error('offline'));
+  N.api.drop('user_list');N.api.get=get;return out;});
+ assert(JSON.stringify(shapes)===JSON.stringify({array:'1,2',keyed:'1,3',null:'7,8',failed:'7,8',empty:'',down:'error boom'}),lang+': My List copes with every answer',shapes);
+ await page.evaluate(()=>{N.session={token:'t',user:{user_name:'u',user_type:'golden',user_expire:{days:30,g:'2030-01-15 12:00:00',j:'۱۴۰۸-۱۰-۲۵ ۱۲:۰۰:۰۰'}}};N.go('settings',{section:'account'},{reset:true});});await page.waitForTimeout(500);
+ await check('subscription end reads as a date',()=>{const t=document.querySelector('.spane').innerText;return {ok:!t.includes('[object')&&t.includes(N.lang==='fa'?'۱۴۰۸-۱۰-۲۵':'2030-01-15'),t};});
+ await page.evaluate(()=>{const get=N.api.get;N.api.get=(a,q)=>a==='continue_watching'?Promise.resolve({posts:[Object.assign({},testPosts[4],{data:{id:5,time:450,progress:'25.5',season:2,episode:3}})]}):get(a,q);N.api.drop('continue_watching');N.go('home',{},{reset:true});});await page.waitForTimeout(1500);
+ await check('Continue Watching shows the episode and progress',()=>{const i=document.querySelector('.home .prog i');return {ok:!!i&&i.style.transform==='scaleX(0.255)'&&document.querySelector('.home').innerText.includes('S2'),t:i&&i.style.transform};});
  await page.close();
  }
  assert(errors.length===0,'No uncaught browser errors',errors);

@@ -19,7 +19,8 @@
     root.innerHTML = '';
     var w = el('div', 'center-msg'); w.appendChild(ui.icon('warn'));
     try { console.warn('screen error', e && e.message); } catch (x) {}
-    w.appendChild(el('div', 'm', N.t('error') + '. ' + N.t('tryAgain')));
+    var m = el('div', 'm', N.t('error') + '. ' + N.t('tryAgain')); w.appendChild(m);
+    if (e && e.message) { var why = el('div', 'latin', '(' + e.message + ')'); why.style.fontSize = 'var(--t-cap)'; m.appendChild(why); }
     var b = ui.btn(N.t('retry'), retry, 'primary'); w.appendChild(b); root.appendChild(w); N.nav.focus(b, true);
   }
   // focus-driven image windowing: runs fn(arg) at once, or once when key-repeat settles (call .off() on destroy)
@@ -150,12 +151,12 @@
       if (heroes[heroIdx]) playBtn.lastChild.textContent = cwIds[heroes[heroIdx].id] ? N.t('resume') : N.t('play');
     }
     function cwNorm(x0, raw) {
-      var c = x0.continue_watching || x0, t = Number(c.time || c.position || 0), d = Number(c.duration || 0);
+      var c = x0.continue_watching || x0.data || x0, t = Number(c.time || c.position || 0), d = Number(c.duration || 0);
       var season = c.season || (c.info && c.info.season), ep = c.episode || (c.info && c.info.episode);
       var parts = [];
       if (season && ep) parts.push('S' + season + ' · E' + N.ui.epLabel(ep));
       if (d && t) parts.push(Math.max(1, Math.round((d - t) / 60)) + ' ' + N.t('minLeft'));
-      return { prog: d ? Math.min(1, t / d) : 0, label: parts.join(' · ') };
+      return { prog: d ? Math.min(1, t / d) : Math.min(1, (parseFloat(c.progress) || 0) / 100), label: parts.join(' · ') };
     }
 
     function build(h, cwPosts, cwRaw, tmHeroes) {
@@ -1220,8 +1221,7 @@
       root.classList.add('archive'); N.stage.dim(0.72);
       var m = el('div', 'center-msg'), text = el('div', 'm', N.t('listLogin'));
       var signIn = ui.btn(N.t('signIn'), function () { N.go('login', {}, { reset: true }); }, 'primary');
-      var ph = ui.btn(N.t('photos'), function () { N.go('photos'); }, ''); ph.style.marginTop = '20px'; // photos live on the TV, no account needed
-      m.appendChild(text); m.appendChild(signIn); m.appendChild(ph); root.appendChild(m); N.nav.focus(signIn, true);
+      m.appendChild(text); m.appendChild(signIn); root.appendChild(m); N.nav.focus(signIn, true);
       return {};
     }
     return pagedGrid(root, {
@@ -1230,102 +1230,20 @@
       empty: { watchlist: 'emptyWatch', favorite: 'emptyFav' },
       fetch: function (group, page) { return N.lib.list(group, page); },
       hot: function (group, page) { return N.api.fresh('user_list', N.lib.listParams(group, page), N.api.P.list); },
-      retry: function () { N.go('mylist', {}, { replace: true }); },
-      extra: [N.t('photos'), function () { N.go('photos'); }]
+      retry: function () { N.go('mylist', {}, { replace: true }); }
     }, restore);
-  };
-
-  /* ================= Photos (captured in the player, stored by the background service) ================= */
-  S.photos = function (root) {
-    var dead = false, list = [], cards = [], view = null;
-    root.classList.add('archive', 'photos'); N.stage.dim(0.72);
-    var box = el('div', 'arch'); root.appendChild(box);
-    var head = el('div', 'head ah', N.t('photos')), cnt = el('small', 'tab', ''); head.appendChild(cnt); box.appendChild(head);
-    var grid = el('div', 'pgroups'); box.appendChild(grid);
-    box.reveal = function (e) { var ty = ui.vscroll(box, e._cell || e, 260); box.classList.toggle('scrolled', ty < 0); };
-    var sk = el('div', 'msg', N.t('loading')); sk.style.cssText = 'position:absolute;top:300px;' + (N.isRtl() ? 'right' : 'left') + ':184px'; root.appendChild(sk);
-
-    function caption(p) { return [p.title, p.sub, N.fmtTime(p.t)].filter(Boolean).join(' · '); }
-    // one section per title, the title with the newest photo first; list is re-ordered to match so the viewer browses the same way
-    function groups() {
-      var by = {}, out = [];
-      list.forEach(function (p) { var k = p.title || '—'; if (!by[k]) { by[k] = []; out.push({ title: k, items: by[k] }); } by[k].push(p); });
-      list = [].concat.apply([], out.map(function (g) { return g.items; }));
-      return out;
-    }
-    function lan(url) {
-      if (!url) return;
-      var qr = el('div', 'tk-qr pqr'), tile = el('div', 'tile');
-      try { var q = qrcode(0, 'M'); q.addData(url); q.make(); tile.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch (e) {}
-      qr.appendChild(tile); qr.appendChild(el('div', 'cap', N.t('photosLan'))); qr.appendChild(el('div', 'cap url', url)); root.appendChild(qr);
-    }
-    function paint(focusIdx) {
-      grid.innerHTML = ''; cards = [];
-      cnt.textContent = list.length ? String(list.length) : '';
-      if (!list.length) {
-        var empty = el('div', 'list-empty'); empty.appendChild(el('div', 'm', N.t('photosEmpty')));
-        empty.appendChild(el('div', 'hint', N.t('photosHint'))); grid.appendChild(empty); N.nav.clear(); return;
-      }
-      groups().forEach(function (g) {
-        var h = el('div', 'sec-h', g.title), row = el('div', 'prow');
-        h.appendChild(el('small', 'tab', String(g.items.length))); grid.appendChild(h); grid.appendChild(row);
-        g.items.forEach(function (p) {
-          var i = cards.length, cell = el('div', 'pcell'), c = el('div', 'card f k-land'), im = el('img', 'im');
-          im.alt = ''; im.decoding = 'async'; im.onload = function () { im.classList.add('in'); }; im.src = N.snap.src(p.id, true);
-          c.appendChild(im); c._mq = ui.mq([p.sub, N.fmtTime(p.t)].filter(Boolean).join(' · '), 'lbl'); c.appendChild(c._mq); c._cell = cell;
-          c.onclick = function () { open(i); };
-          cell.appendChild(c); row.appendChild(cell); cards.push(c);
-        });
-      });
-      N.nav.focus(cards[Math.min(focusIdx || 0, cards.length - 1)], true);
-    }
-
-    /* full-screen viewer: Left/Right browse, OK on Delete asks first, Back closes */
-    function open(i) {
-      var v = el('div', 'pview'), im = el('img', ''), cap = el('div', 'pcap'), del = ui.btn(N.t('delete'), ask, 'danger');
-      v.appendChild(im); v.appendChild(cap); v.appendChild(del); document.body.appendChild(v);
-      view = { el: v, i: i, show: function (k) {
-        view.i = (k + list.length) % list.length; var p = list[view.i];
-        im.src = N.snap.src(p.id); cap.textContent = caption(p) + '   ' + (view.i + 1) + ' / ' + list.length;
-      } };
-      del.onnav = function (dir) { if (dir === 'left' || dir === 'right') { view.show(view.i + ui.step(dir)); return true; } return true; };
-      view.show(i); N.nav.pushScope(v); N.nav.focus(del, true);
-      function ask() {
-        var p = list[view.i];
-        N.confirm({ title: N.t('photoDelTitle'), body: caption(p), ok: N.t('delete'), danger: true, onOk: function () {
-          N.snap.del(p.id);
-          list.splice(view.i, 1);
-          if (!list.length) { close(); paint(0); return; }
-          view.show(view.i); N.nav.focus(del, true);
-        } });
-      }
-    }
-    function close() {
-      if (!view) return false;
-      var i = view.i; N.nav.popScope(); view.el.parentNode.removeChild(view.el); view = null;
-      paint(i); return true;
-    }
-
-    N.snap.list(function (e, r) {
-      if (dead) return; root.removeChild(sk);
-      if (e) {
-        var m = el('div', 'center-msg'); m.appendChild(ui.icon('warn')); m.appendChild(el('div', 'm', N.t('photosNA'))); root.appendChild(m); return;
-      }
-      list = (r.photos || []).slice().reverse(); // newest first
-      lan(r.lan); paint(0);
-    });
-    return { destroy: function () { dead = true; if (view) { N.nav.popScope(); view.el.parentNode.removeChild(view.el); view = null; } }, back: close };
   };
 
   /* ================= Settings ================= */
   S.settings = function (root, params, restore) {
-    var dead = false, sec = (restore && restore.sec) || (params && params.section) || 'account', swT = null, paneOff = null, secs = ['account', 'language', 'playback', 'display', 'tmdb', 'takeover', 'about'];
+    var dead = false, sec = (restore && restore.sec) || (params && params.section) || 'account', swT = null, paneOff = null, secs = ['account', 'language', 'playback', 'display', 'tmdb', 'about'];
     root.classList.add('set'); N.stage.dim(0.72);
     root.appendChild(el('div', 'h-xl t', N.t('settings')));
     var list = el('div', 'slist'), pane = el('div', 'spane'); root.appendChild(list); root.appendChild(pane);
     var rows = {};
     function fmtExpire(v) {
       if (v === undefined || v === null || v === '') return N.t('unknown');
+      if (typeof v === 'object') { v = (N.lang === 'fa' && v.j) || v.g; return v ? String(v).slice(0, 10) : N.t('unknown'); } // {days, g: Gregorian, j: Jalali}
       if (typeof v === 'number' || /^\d{9,13}$/.test(String(v))) { var n = Number(v); if (n < 1e11) n *= 1000; var d = new Date(n); return isNaN(d.getTime()) ? String(v) : d.toISOString().slice(0, 10); }
       return String(v);
     }
@@ -1385,45 +1303,6 @@
         }));
         p.appendChild(opt(N.t('lite'), [{ v: null, label: N.t('auto') }, { v: true, label: N.t('on') }, { v: false, label: N.t('off') }],
           function () { var v = N.store.get('lite', null); return v === true || v === false ? v : null; }, function (v) { ui.setLite(v); }));
-      },
-      takeover: function (p) {
-        var tk = N.takeover, st = el('div', 'note tkst', N.t('tkChecking')), body = el('div', 'tkbody scroll');
-        p.appendChild(el('div', 'note tkh', N.t('tkTitle'))); p.appendChild(st); p.appendChild(body);
-        function status(txt, bad) { st.textContent = txt; st.classList.toggle('bad', !!bad); }
-        function trow(label, sub, on, fn) {
-          var r = el('div', 'orow sm f fl'), l = el('span', 'tkl', label); if (sub) l.appendChild(el('small', 'tkid', sub));
-          var v = el('div', 'v', ''); r.appendChild(l); r.appendChild(v);
-          function paint() { v.textContent = on ? '★ ' + N.t('on') : N.t('off'); r.classList.toggle('tkon', on); }
-          paint(); r.onenter = r.onclick = function () { on = !on; paint(); fn(on); };
-          return r;
-        }
-        function paint(s) {
-          if (dead || !pane.contains(body)) return;
-          var keep = N.nav.cur && body.contains(N.nav.cur) ? Array.prototype.indexOf.call(body.querySelectorAll('.f'), N.nav.cur) : -1;
-          body.innerHTML = ''; var cfg = s.cfg || {}, trig = cfg.triggers || [];
-          status(N.t('tkRunning'));
-          body.appendChild(trow(N.t('tkEnable'), '', !!cfg.enabled, function (on) { N.store.set('tkOn', on); push({ enabled: on }); }));
-          var seen = {}, apps = [], i, a;
-          function add(id, name) { if (!id) return; if (seen[id]) { if (!seen[id].name && name) seen[id].name = name; return; } seen[id] = { id: id, name: name || '' }; apps.push(seen[id]); }
-          for (i = 0; i < (s.known || []).length; i++) add(s.known[i].id, s.known[i].name);
-          for (var id in (s.seen || {})) add(id, s.seen[id] && s.seen[id].name);
-          for (i = 0; i < trig.length; i++) add(trig[i], '');
-          apps.sort(function (x, y) { return String(x.name || x.id).localeCompare(String(y.name || y.id)); });
-          body.appendChild(el('div', 'note tkh', N.t('tkApps')));
-          if (!apps.length) body.appendChild(el('div', 'note', N.t('tkNoApps')));
-          apps.forEach(function (app) {
-            body.appendChild(trow(app.name || app.id, app.name ? app.id : '', trig.indexOf(app.id) >= 0, function (on) {
-              var t = (cfg.triggers || []).filter(function (x) { return x !== app.id; }); if (on) t.push(app.id); cfg.triggers = t; trig = t; push({ triggers: t });
-            }));
-          });
-          body.appendChild(el('div', 'note', N.t('tkHelp')));
-          if (keep >= 0) { var fs = body.querySelectorAll('.f'); if (fs[keep]) N.nav.focus(fs[keep], true); }
-        }
-        function push(c) { tk.setConfig(c, function (err, s) { if (dead) return; if (err) { status(N.t('tkErr') + (err.message ? ': ' + err.message : ''), true); return; } if (s) paint(s); }); }
-        function fail(err) { if (dead) return; body.innerHTML = ''; if (err && err.message === 'unsupported') status(N.t('tkUnsupported')); else status(N.t('tkErr') + (err && err.message ? ': ' + err.message : ''), true); }
-        function load() { tk.state(function (err, s) { if (dead) return; if (err || !s) return tk.ensureService(function (e2) { if (e2) return fail(e2); tk.state(function (e3, s3) { if (e3 || !s3) fail(e3); else paint(s3); }); }); paint(s); }); }
-        if (!tk) { status(N.t('tkUnsupported')); return; }
-        load();
       },
       about: function (p) {
         p.appendChild(info('30nama TV', ''));

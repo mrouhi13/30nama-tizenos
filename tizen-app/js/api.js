@@ -331,7 +331,30 @@
     });
   }
   lib.listParams = function (group, page) { return { action: 'list', group: group, page: page || 1, orderby: 'add_list', order: 'DESC' }; };
-  lib.list = function (group, page) { return api.cached('user_list', lib.listParams(group, page), { ttl: 300000, user: true }); };
+  // The server's list can fail, or come back null, keyed by number or with holes: then the titles are fetched by the ids in user_mylist.
+  lib.list = function (group, page) {
+    page = page || 1;
+    return api.cached('user_list', lib.listParams(group, page), { ttl: 300000, user: true }).then(function (r) {
+      var a = (r && r.posts) || [];
+      if (!(a instanceof Array)) a = Object.keys(a).map(function (k) { return a[k]; });
+      a = a.map(function (x) { return x && x.post ? x.post : x; }).filter(function (x) { return x && x.id; });
+      return a.length || page > 1 ? { posts: a, total: r && r.total, pages: r && r.pages } : byIds(group);
+    }, function (e) {
+      if (page > 1) throw e;
+      return byIds(group).catch(function () { throw e; });
+    });
+  };
+  // shortcut: the first 30 titles only, as each is a request of its own; page through the ids if longer lists need it
+  function byIds(group) {
+    return api.get('user_mylist').then(function (raw) {
+      var ids = Object.keys(normalizeLibrary(raw)[group]).slice(0, 30), err = null;
+      return Promise.all(ids.map(function (id) { return api.single(id).catch(function (e) { err = e; return null; }); })).then(function (a) {
+        a = a.filter(function (p) { return p && p.id; });
+        if (ids.length && !a.length) throw err || new Error('no titles');
+        return { posts: a, pages: 1 };
+      });
+    });
+  }
 
   /* Watch progress. The backend sometimes drops observer reports, so stream.continue_watching can point at an older episode.
      wpLocal = what we last reported per post, wpServer = what the server last returned; both carry `at`, the time that value

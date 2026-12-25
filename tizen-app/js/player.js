@@ -175,13 +175,6 @@
     var au = hlsEntries(m).filter(function (x) { return isAuto(x.e); })[0];
     return au && au.url;
   }
-  // HLS playlist photo mode reads frames from. Download files (Max) are usually 10-bit HEVC, which this TV can't decode in a
-  // readable way (WebCodecs HEVC errors, ffmpeg.wasm ran at 3 fps), so they borrow the best stream of the same title.
-  P.snapUrl = function () {
-    if (!P.curDirect) return P.curUrl;
-    var item = P.items[P.index], m = item && item.file && item.file.m3u8;
-    return (m instanceof Array && pickHls(m, '1080')) || null;
-  };
   // noDirect: HLS only (used for the fallback after a direct file fails)
   P.pickUrl = function (m, noDirect) {
     if (!(m instanceof Array)) return entryUrl(m);
@@ -366,7 +359,7 @@
     clearInterval(P.hbTimer); clearInterval(P.tickTimer); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.loadT); clearTimeout(P.reportT);
     try { if (P.be) P.be.stop(); } catch (e) {}
     P.be = null; P.loading = false;
-    N.snap.close(); P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip();
+    P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip();
     P.open = false; $('player').classList.add('hidden'); document.body.classList.remove('playing');
     $('player').classList.remove('osd-on'); $('osd').classList.add('off');
     $('subtitle').textContent = '';
@@ -613,11 +606,6 @@
       stepRow(N.t('subColor'), P.subColors(), function () { return N.store.get('subColor', '#ffffff'); }, function (v) { N.store.set('subColor', v); recolor(); }, true);
       stepRow(N.t('subBright'), P.subDims(), P.subDimGet, function (v) { N.store.set('subDim', v); recolor(); }, false);
     });
-    if (N.snap.can()) tab('photo', 'camera', N.t('photoMode'), function () {
-      var b = N.el('div', 'opt f fl'); b.appendChild(N.ui.icon('camera')); b.appendChild(N.el('span', '', N.t('pmOpen')));
-      b.onclick = function () { N.snap.open(); };
-      w.appendChild(b);
-    }, function () { N.snap.open(); });
 
     function show(t) {
       if (cur === t) return; cur = t; P.menuTab = t.key;
@@ -706,7 +694,6 @@
   P.onKey = function (e) {
     if (!P.open) return false;
     var k = e.keyCode;
-    if (N.snap.isOpen()) return N.snap.key(k);
     if (P.menuOpen) {
       if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { P.closeMenu(); return true; }
       return false; // let spatial nav handle arrows/enter inside the menu scope
@@ -724,7 +711,6 @@
       P.close(); return true;
     }
     if (k === K.STOP) { P.close(); return true; }
-    if (k === K.RED) { N.snap.open(); return true; } // before showOsd so the controls stay hidden
     P.showOsd();
     var unShown = unState && $('upnext').classList.contains('show');
     if (k === K.UP && !P.skipFocus && !(unShown && unState.active) && (unShown || P.skip)) {

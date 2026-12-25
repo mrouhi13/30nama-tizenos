@@ -60,7 +60,7 @@
   };
   rail.curKey = function () {
     var i = stack.length - 1, e = stack[i];
-    while (e && (e.name === 'details' || e.name === 'person' || e.name === 'photos') && i > 0) { i--; e = stack[i]; }
+    while (e && (e.name === 'details' || e.name === 'person') && i > 0) { i--; e = stack[i]; }
     if (!e) return '';
     if (e.name === 'archive' && e.params && (e.params.slug === 'movies' || e.params.slug === 'series' || e.params.slug === 'anime')) return e.params.slug;
     return e.name;
@@ -255,8 +255,6 @@
     content = $('content');
     if (N.store.get('calm', false)) document.body.classList.add('calm');
     N.nav.registerKeys();
-    // takeover is opt-in: the background service is only started if the user turned it on in Settings
-    try { if (N.store.get('tkOn', false) === true) N.takeover.ensureService(function () {}); } catch (e) {}
     splash.dotsT = setTimeout(function () { var d = document.querySelector('#splash .dots3'); if (d) d.classList.add('on'); }, 1800);
     splash.failT = setTimeout(splashExit, 10000);
     boot();
