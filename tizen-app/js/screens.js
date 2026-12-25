@@ -145,8 +145,16 @@
     // continue-watching answered after Home was drawn: slide the row in at the top (insertRowAt keeps the current view stable)
     function lateCw(raw) {
       var m = N.wp.cw(extractPosts(raw), cwItems(raw)), ps = m.posts;
-      if (!ps.length || defs.some(function (d) { return d.key === 'cw'; })) return;
+      if (!ps.length) return;
       ps.forEach(function (p) { cwIds[p.id] = true; });
+      var r = rowObjs.filter(function (x) { return x.d.key === 'cw'; })[0];
+      if (r) { // drawn from the TV's own records already: add what only the server knows
+        ps.forEach(function (p, i) {
+          if (r.d.posts.some(function (q) { return String(q.id) === String(p.id); })) return;
+          r.d.posts.push(p); r.d.raw.push(m.raw[i]); addCard(r, p, r.d.posts.length - 1);
+        });
+        ui.layoutTrack(r.tr, r.cs, r.ws); return;
+      }
       insertRowAt(makeRow(cwDef(ps, m.raw)), 0);
       if (heroes[heroIdx]) playBtn.lastChild.textContent = cwIds[heroes[heroIdx].id] ? N.t('resume') : N.t('play');
     }

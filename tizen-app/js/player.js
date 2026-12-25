@@ -10,7 +10,15 @@
 
   /* ---------- backends ---------- */
   function avBackend() {
-    var av = webapis.avplay, state = { dur: 0, cur: 0 };
+    var av = webapis.avplay, state = { dur: 0, cur: 0 }, want = null, busy = false, seekT = null;
+    // one jump at a time: the TV drops a second one asked for while the first is still under way (and calls it a success)
+    function seekTo(sec) { state.cur = want = Math.max(0, sec); if (!busy) nextSeek(); }
+    function nextSeek() {
+      var ms = Math.floor(want * 1000), over = false; want = null; busy = true;
+      function done() { if (over) return; over = true; clearTimeout(seekT); busy = false; if (want !== null) nextSeek(); }
+      seekT = setTimeout(done, 6000);
+      try { av.seekTo(ms, done, done); } catch (e) { done(); }
+    }
     return {
       name: 'avplay',
       load: function (url, startSec, cb) {
@@ -32,7 +40,7 @@
             P.stallT = setTimeout(function () { if (P.open && !P.loading) P.onError('stalled'); }, 60000);
           },
           onbufferingcomplete: function () { P.spin(false); clearTimeout(P.stallT); },
-          oncurrentplaytime: function (ms) { state.cur = ms / 1000; },
+          oncurrentplaytime: function (ms) { if (!busy) state.cur = ms / 1000; },
           onstreamcompleted: function () { P.onEnded(); },
           onevent: function () {},
           onerror: function (err) { P.onError(String(err)); },
@@ -53,14 +61,14 @@
           }
           try { state.dur = av.getDuration() / 1000; } catch (e) {}
           av.play();
-          if (startSec > 5) { try { av.seekTo(Math.floor(startSec * 1000)); } catch (e) {} }
+          if (startSec > 5) seekTo(startSec);
           P.spin(false);
           if (cb) cb();
         }, function (err) { P.onError(String(err)); });
       },
       play: function () { try { av.play(); } catch (e) {} },
       pause: function () { try { av.pause(); } catch (e) {} },
-      seek: function (sec) { try { state.cur = sec; av.seekTo(Math.max(0, Math.floor(sec * 1000))); } catch (e) {} },
+      seek: seekTo,
       time: function () { return state.cur; },
       buffered: function () { return 0; },
       duration: function () { return state.dur; },
@@ -80,7 +88,7 @@
       // (and some mute audio at 2x), so we try the value as given, and report failure so the caller can fall back to 1x.
       setSpeed: function (x) { try { av.setSpeed(x); return true; } catch (e) { return false; } },
       stop: function () {
-        clearTimeout(P.stallT);
+        clearTimeout(P.stallT); clearTimeout(seekT); want = null;
         try { av.stop(); } catch (e) {}
         try { av.close(); } catch (e) {}
         $('avplayObj').style.display = 'none'; document.body.classList.remove('av'); document.documentElement.classList.remove('avh');

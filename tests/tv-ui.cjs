@@ -194,9 +194,9 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  await page.evaluate(()=>N.player.close());
  // Playback that breaks: a controllable AVPlay. Timers for retries are shortened by patching setTimeout for this block only.
  const br=await page.evaluate(async()=>{
-  const out={},S=N.store,wait=ms=>new Promise(r=>setTimeout(r,ms)),st=window.setTimeout,av0=webapis.avplay;let L=null,opened=[],seeks=[],paused=0,failLoad=0;
+  const out={},S=N.store,wait=ms=>new Promise(r=>setTimeout(r,ms)),st=window.setTimeout,av0=webapis.avplay;let L=null,opened=[],seeks=[],paused=0,failLoad=0,holdSeek=false,held=null;
   window.setTimeout=(f,ms,...a)=>st(f,[1000,3000,8000,15000].includes(ms)?20:ms,...a);
-  webapis.avplay=Object.assign({},av0,{open:u=>opened.push(u.split('/').pop()),setListener:l=>{L=l;},getDuration:()=>1000000,seekTo:(v)=>seeks.push(v/1000),pause:()=>paused++,getTotalTrackInfo:()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"ac-3"}'}],getCurrentStreamInfo:()=>[],prepareAsync:(ok,ko)=>failLoad-->0?ko('PLAYER_ERROR_CONNECTION_FAILED'):ok()});
+  webapis.avplay=Object.assign({},av0,{open:u=>opened.push(u.split('/').pop()),setListener:l=>{L=l;},getDuration:()=>1000000,seekTo:(v,ok)=>{seeks.push(v/1000);if(holdSeek)held=ok;else ok&&ok();},pause:()=>paused++,getTotalTrackInfo:()=>[{type:'AUDIO',index:0,extra_info:'{"fourCC":"ac-3"}'}],getCurrentStreamInfo:()=>[],prepareAsync:(ok,ko)=>failLoad-->0?ko('PLAYER_ERROR_CONNECTION_FAILED'):ok()});
   const E=(h,n)=>({label:h+'p',default:'https://offline.invalid/'+n,direct:true,h,p:{h},a:'ok'}),film=()=>[{info:{},file:{m3u8:[{label:'1080p',default:'https://offline.invalid/s.m3u8'},E(2160,'a.2160p.X.mkv'),E(1080,'b.1080p.X.mkv')]}}];
   const realEp=N.direct.realEp;N.direct.realEp=()=>Promise.resolve(null);
   const begin=async(items,o)=>{opened=[];seeks=[];N.player.start(testPosts[0],items,0,o);await wait(60);};
@@ -208,6 +208,8 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
   failLoad=0;N.player.close();
   await begin(film());L.oncurrentplaytime(200000);failLoad=99;await drop();await wait(600);out.gaveUp=[...new Set(opened)].join()+' '+!!N.player.dead;
   failLoad=0;opened=[];N.player.togglePause();await wait(60);out.okAgain=opened.join()+' '+seeks[seeks.length-1]+' '+N.player.dead;N.player.close();
+  // a jump asked for while another is under way waits for it, only the last one counts, and the old position doesn't show meanwhile
+  await begin(film());holdSeek=true;const b0=N.player.be;b0.seek(100);b0.seek(200);b0.seek(300);L.oncurrentplaytime(5000);out.jumps=seeks.join()+' '+b0.time();holdSeek=false;held();out.jumps+=' '+seeks.join();N.player.close();
   // away and back, paused stays paused
   await begin(film());L.oncurrentplaytime(420000);N.player.togglePause();opened=[];
   const hide=v=>{Object.defineProperty(document,'hidden',{value:v,configurable:true});document.dispatchEvent(new Event('visibilitychange'));};
@@ -227,8 +229,11 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
   const old=Date.now()-864e5;S.set('wpLocal',{77:{file_id:'5',time:990,duration:1000,season:1,episode:5,at:old}});S.set('wpPosts',{77:{id:77,title:{english:'T'},options:{is_series:true}}});
   const before=N.wp.cw([],[]).raw.length;await N.wp.findNew();const c=N.wp.cw([],[]).raw[0];out.newEp=before+' '+(c&&c.continue_watching.season+'/'+c.continue_watching.episode);
   N.direct.realEp=realEp;webapis.avplay=av0;window.setTimeout=st;N.wp.clear();return out;});
- const brWant={first4k:'a.2160p.X.mkv',sameFile:'a.2160p.X.mkv,a.2160p.X.mkv 300',stillDown:Array(5).fill('a.2160p.X.mkv').join()+' 310',gaveUp:'a.2160p.X.mkv,b.1080p.X.mkv,s.m3u8 true',okAgain:'s.m3u8 200 null',away:'a.2160p.X.mkv 420 420 true',onlyFiles:'1 500',subs:'1,1,0,1',asked:2,newEp:'0 2/1'};
+ const brWant={first4k:'a.2160p.X.mkv',sameFile:'a.2160p.X.mkv,a.2160p.X.mkv 300',stillDown:Array(5).fill('a.2160p.X.mkv').join()+' 310',gaveUp:'a.2160p.X.mkv,b.1080p.X.mkv,s.m3u8 true',okAgain:'s.m3u8 200 null',jumps:'100 300 100,300',away:'a.2160p.X.mkv 420 420 true',onlyFiles:'1 500',subs:'1,1,0,1',asked:2,newEp:'0 2/1'};
  for(const k of Object.keys(brWant))assert(br[k]===brWant[k],lang+': broken playback and records, '+k,{got:br[k],want:brWant[k]});
+ // the server's Continue Watching answers after Home is drawn from the TV's own records: its titles join the row
+ await page.evaluate(()=>{const get=N.api.get;N.store.set('wpLocal',{9:{file_id:'z',time:300,duration:1000,at:Date.now()}});N.store.set('wpPosts',{9:testPosts[8]});N.api.get=(a,q)=>a==='continue_watching'?new Promise(r=>setTimeout(()=>r({posts:[Object.assign({},testPosts[8],{data:{id:9,time:200}}),Object.assign({},testPosts[4],{data:{id:5,time:450,progress:'25',season:2,episode:3}})]}),900)):get(a,q);N.api.drop('continue_watching');N.go('home',{},{reset:true});});await page.waitForTimeout(2200);
+ await check('late Continue Watching titles join the row',()=>{const c=[...document.querySelectorAll('.home .card.k-land')];return {ok:c.map(x=>x._post.id).join()==='9,5'&&c[1]._x>c[0]._x,ids:c.map(x=>x._post.id)};});
  await page.close();
  }
  assert(errors.length===0,'No uncaught browser errors',errors);
