@@ -295,6 +295,7 @@
     P.reportNow();
     clearTimeout(P.reportT);
     if (P.be) P.be.stop();
+    P.loading = true; // the stopped player keeps its last position: report nothing until the new one has loaded
     if (!o.keepFail) P.failed = {};
     if (!o.keepSub) P.speed = 1; // speed resets per playback (new title / episode); quality switches and fallbacks keep it
     P.index = i; P.paused = false; P.cues = []; P.subLang = o.keepSub ? P.subLang : N.store.get('sub', 'off');
@@ -316,7 +317,6 @@
     P.vTok = null;
     $('osd-title').textContent = N.title(P.post);
     $('osd-sub').textContent = seriesLine(item, i);
-    $('osd-hint').textContent = P.items.length > 1 ? N.t('hintPlayerEps') : N.t('hintPlayer');
     var start = 0, info = item.info || {};
     if (P.resume && (P.resume.idx === i || (info.file_id !== undefined && String(P.resume.file_id) === String(info.file_id)))) start = Number(P.resume.time) || 0;
     P.resume = null;
@@ -359,7 +359,7 @@
     clearInterval(P.hbTimer); clearInterval(P.tickTimer); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.loadT); clearTimeout(P.reportT);
     try { if (P.be) P.be.stop(); } catch (e) {}
     P.be = null; P.loading = false;
-    P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip();
+    P.closeMenu(true); P.closeEps(true); P.hideUpNext(true); P.hideSkip(); setBtn(-1);
     P.open = false; $('player').classList.add('hidden'); document.body.classList.remove('playing');
     $('player').classList.remove('osd-on'); $('osd').classList.add('off');
     $('subtitle').textContent = '';
@@ -422,9 +422,10 @@
     // N.wp.sync reads the server's value before storing ours. Reports stay in order on one chain; a heartbeat
     // that finds the previous one still syncing is dropped (the next comes soon), final reports always queue.
     if (wpBusy && !final) return;
+    var next = (P.items[P.index + 1] || {}).info; // read now: the report may be sent once another episode plays
     wpBusy++;
     function send() { wpBusy--; sendReport(p, !!final, 0); }
-    wpChain = wpChain.then(function () { return N.wp.sync(p, info, P.post); }).then(send, send);
+    wpChain = wpChain.then(function () { return N.wp.sync(p, info, P.post, next); }).then(send, send);
   };
   P.reportNow = function () { if (P.be && P.be.time() > 1) P.report(true); };
 
@@ -478,14 +479,41 @@
   };
   P.hideSkip = function () { P.skipFocus = false; var b = $('skip-btn'); b.classList.remove('show', 'focus'); b._l = null; P.skip = null; };
   P.setSkipFocus = function (on) { P.skipFocus = on; if (P.skip) P.showSkip(P.skip.label); };
+  /* ---------- buttons under the time line: Down enters them, Left/Right move, OK opens, Up or Back leaves ---------- */
+  var btns = [], btnAt = -1;
+  function setBtn(i) {
+    btnAt = i;
+    btns.forEach(function (b, k) { b.el.classList.toggle('focus', k === i); });
+    $('scrub').classList.toggle('act', i < 0);
+  }
+  function drawBtns() {
+    var item = P.items[P.index] || {}, urls = {}, list = [], was = btns[btnAt] && btns[btnAt].key, box = $('osd-btns'), audio = [];
+    P.qualities(item).forEach(function (x) { urls[x.url] = 1; });
+    try { audio = P.be.audioTracks(); } catch (e) {} // not loaded yet
+    if (P.items.length > 1) list.push(['episodes', 'list', 'episodes', P.openEps]);
+    if (P.items[P.index + 1]) list.push(['next', 'play', 'nextEpisode', function () { P.playIndex(P.index + 1); }]);
+    list.push(['subs', 'cc', 'subtitles']);
+    if (audio.length) list.push(['audio', 'audio', 'audio']);
+    if (Object.keys(urls).length > 1) list.push(['quality', 'hd', 'quality']);
+    list.push(['speed', 'speed', 'speed']);
+    var sig = N.lang + list.map(function (x) { return x[0]; }).join();
+    if (box._sig === sig) return;
+    box._sig = sig; box.innerHTML = '';
+    btns = list.map(function (x) {
+      var b = N.el('div', 'ob'); b.appendChild(N.ui.icon(x[1])); b.appendChild(N.el('span', '', N.t(x[2]))); box.appendChild(b);
+      return { key: x[0], el: b, go: x[3] || function () { P.openMenu(x[0]); } };
+    });
+    if (btnAt >= 0) { var at = 0; btns.forEach(function (b, k) { if (b.key === was) at = k; }); setBtn(at); }
+  }
   P.showOsd = function () {
-    $('osd').classList.remove('off'); $('player').classList.add('osd-on'); $('scrub').classList.add('act'); clearTimeout(P.osdTimer);
+    drawBtns();
+    $('osd').classList.remove('off'); $('player').classList.add('osd-on'); $('scrub').classList.toggle('act', btnAt < 0); clearTimeout(P.osdTimer);
     P.osdTimer = setTimeout(function () {
-      if (!P.paused && !P.menuOpen && !epsOpen) { $('osd').classList.add('off'); $('player').classList.remove('osd-on'); $('scrub').classList.remove('act'); }
+      if (!P.paused && !P.menuOpen && !epsOpen) { setBtn(-1); $('osd').classList.add('off'); $('player').classList.remove('osd-on'); $('scrub').classList.remove('act'); }
     }, 4000);
   };
   P.hideChrome = function () {
-    clearTimeout(P.osdTimer); $('osd').classList.add('off'); $('player').classList.remove('osd-on'); $('scrub').classList.remove('act');
+    setBtn(-1); clearTimeout(P.osdTimer); $('osd').classList.add('off'); $('player').classList.remove('osd-on'); $('scrub').classList.remove('act');
     if ($('upnext').classList.contains('show')) P.hideUpNext(); // keeps autoplay countdown semantics: dismissed
   };
   P.glyph = function (kind) { // kind: 'play' | 'pause' | false
@@ -550,8 +578,8 @@
   };
 
   /* ---------- menu (audio / subs) : end-side sheet ---------- */
-  // Up menu: a row of icon tabs (quality, audio, speed, subtitles, photo mode); the focused tab shows its options below.
-  P.openMenu = function () {
+  // Up menu: a row of icon tabs (quality, audio, speed, subtitles); the focused tab shows its options below.
+  P.openMenu = function (key) { // key: open on that tab, in its options
     var m = $('player-menu'); m.innerHTML = ''; var item = P.items[P.index], tabs = [], cur = null;
     var bar = N.el('div', 'pm-tabs'), head = N.el('div', 'pm-h'), body = N.el('div', 'pm-body'), w = N.el('div', 'pm-in');
     m.appendChild(bar); m.appendChild(head); m.appendChild(body); body.appendChild(w);
@@ -626,10 +654,10 @@
       };
     });
     var start = tabs[0];
-    tabs.forEach(function (t) { if (t.key === P.menuTab) start = t; });
+    tabs.forEach(function (t) { if (t.key === (key || P.menuTab)) start = t; });
     show(start);
     m.classList.add('open'); P.menuOpen = true; N.nav.pushScope(m);
-    N.nav.focus(start.el);
+    var opt = key && into(); N.nav.focus(opt && opt !== true ? opt : start.el);
     $('osd').classList.remove('off'); $('player').classList.add('osd-on');
   };
   P.closeMenu = function (silent) {
@@ -682,12 +710,12 @@
     });
     if (multi) N.ui.tabStrip(tabs);
     build(curS);
-    box.classList.add('open'); epsOpen = true; N.nav.pushScope(box);
+    box.classList.add('open'); $('player').classList.add('eps'); epsOpen = true; N.nav.pushScope(box);
     N.nav.focus(target(), true); $('osd').classList.remove('off'); $('player').classList.add('osd-on');
   };
   P.closeEps = function (silent) {
     if (!epsOpen) return;
-    $('player-eps').classList.remove('open'); epsOpen = false; N.nav.popScope(); N.nav.clear(); if (!silent) P.showOsd();
+    $('player-eps').classList.remove('open'); $('player').classList.remove('eps'); epsOpen = false; N.nav.popScope(); N.nav.clear(); if (!silent) P.showOsd();
   };
 
   /* ---------- keys ---------- */
@@ -705,6 +733,7 @@
     }
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       // Back first dismisses whatever is on screen (controls / up-next card); only a bare player exits
+      if (btnAt >= 0) { setBtn(-1); P.showOsd(); return true; }
       if (P.skipFocus) { P.setSkipFocus(false); return true; }
       if (unState && unState.active) { unState.active = false; uSel(); return true; }
       if (!$('osd').classList.contains('off') || $('upnext').classList.contains('show')) { P.hideChrome(); return true; }
@@ -712,6 +741,12 @@
     }
     if (k === K.STOP) { P.close(); return true; }
     P.showOsd();
+    if (btnAt >= 0) {
+      if (k === K.LEFT || k === K.RIGHT) { var to = btnAt + N.ui.step(k === K.LEFT ? 'left' : 'right'); if (btns[to]) setBtn(to); return true; }
+      if (k === K.ENTER) { btns[btnAt].go(); return true; }
+      if (k === K.UP) { setBtn(-1); return true; }
+      if (k === K.DOWN) return true;
+    }
     var unShown = unState && $('upnext').classList.contains('show');
     if (k === K.UP && !P.skipFocus && !(unShown && unState.active) && (unShown || P.skip)) {
       // Up focuses the pill / Up Next card (instead of opening the audio menu)
@@ -744,7 +779,7 @@
     if (k === K.RW) { P.seekBy(-1, 3); return true; }
     if (k === K.FF) { P.seekBy(1, 3); return true; }
     if (k === K.UP) { P.openMenu(); return true; }
-    if (k === K.DOWN) { if (P.items.length > 1) P.openEps(); return true; }
+    if (k === K.DOWN) { setBtn(0); return true; }
     return true;
   };
 })();

@@ -153,6 +153,45 @@ const artwork = (poster,i=0) => `<svg xmlns="http://www.w3.org/2000/svg" width="
  await check('subscription end reads as a date',()=>{const t=document.querySelector('.spane').innerText;return {ok:!t.includes('[object')&&t.includes(N.lang==='fa'?'۱۴۰۸-۱۰-۲۵':'2030-01-15'),t};});
  await page.evaluate(()=>{const get=N.api.get;N.api.get=(a,q)=>a==='continue_watching'?Promise.resolve({posts:[Object.assign({},testPosts[4],{data:{id:5,time:450,progress:'25.5',season:2,episode:3}})]}):get(a,q);N.api.drop('continue_watching');N.go('home',{},{reset:true});});await page.waitForTimeout(1500);
  await check('Continue Watching shows the episode and progress',()=>{const i=document.querySelector('.home .prog i');return {ok:!!i&&i.style.transform==='scaleX(0.255)'&&document.querySelector('.home').innerText.includes('S2'),t:i&&i.style.transform};});
+ // Continue Watching: titles played here stay until finished or removed; finished episodes move on to the next.
+ const cw=await page.evaluate(async()=>{
+  const S=N.store,out={},now=Date.now(),p=id=>({id,title:{english:'T'+id}}),rec=(f,t,o)=>Object.assign({file_id:f,time:t,duration:1000,at:now-90*864e5},o);
+  const show=(posts,raw)=>{const m=N.wp.cw(posts,raw);return m.raw.map((r,i)=>{const c=r.continue_watching||r.data;return m.posts[i].id+':'+(c.season||0)+'/'+(c.episode||0)+'@'+c.time;}).join(' ');};
+  const set=(loc)=>{S.del('wpServer');S.set('wpLocal',loc);const q={};Object.keys(loc).forEach(k=>q[k]=p(+k));S.set('wpPosts',q);};
+  const nx={file_id:'b',time:0,duration:0,season:1,episode:2};
+  set({7:rec('a',400,{season:1,episode:1,next:nx})});out.dropped=show([],[]);
+  set({7:rec('a',960,{season:1,episode:1,next:nx})});out.nextUp=show([],[]);
+  set({7:rec('a',960)});out.finishedMovie=show([p(7)],[{data:{id:7,time:950}}]);
+  set({7:rec('a',400,{season:1,episode:2})});
+  out.serverBehind=show([p(7)],[{data:{id:7,time:900,season:1,episode:1}}]);out.serverAhead=show([p(7)],[{data:{id:7,time:10,season:1,episode:3}}]);out.serverFurther=show([p(7)],[{data:{id:7,time:500,season:1,episode:2}}]);
+  const items=[1,2].map(e=>({info:{file_id:'f'+e,season:1,episode:e}})),k=N.progress.pick(99,{file_id:'f1',time:960,duration:1000},items);out.resume=k.idx+'@'+k.time;
+  const get=N.api.get;N.api.get=a=>Promise.reject(new Error('DISMISS_FAILED'));await N.wp.dismiss(7).catch(()=>{});out.dismissed=show([],[]);
+  N.api.get=a=>Promise.reject(new Error('offline'));set({7:rec('a',400)});out.offline=await N.wp.dismiss(7).then(()=>'removed',()=>'kept')+' '+show([],[]);
+  N.api.get=get;N.wp.clear();return out;});
+ const cwWant={dropped:'7:1/1@400',nextUp:'7:1/2@0',finishedMovie:'',serverBehind:'7:1/2@400',serverAhead:'7:1/3@10',serverFurther:'7:1/2@500',resume:'1@0',dismissed:'',offline:'kept 7:0/0@400'};
+ assert(JSON.stringify(cw)===JSON.stringify(cwWant),lang+': Continue Watching keeps what was played here',cw);
+ // 4K: WEB-DL before Remux, Dolby Vision without HDR10 last, 1080p after every 4K file, DTS never.
+ const order=await page.evaluate(()=>{const n=['X.2160p.BluRay.REMUX.HDR.HEVC.mkv','X.1080p.WEB-DL.DDP5.1.mkv','X.2160p.WEB-DL.DV.DDP5.1.mkv','X.2160p.BluRay.HDR.DTS-HD.mkv','X.2160p.WEB-DL.DDP5.1.H265.mkv','X.2160p.WEB-DL.DV.HDR.DDP5.1.mkv'];
+  const it=[{info:{},file:{m3u8:[]}}];N.direct.attach(it,N.direct.extract(n.map(x=>({url:'https://offline.invalid/'+x}))),false);return N.direct.cands(it[0].file.m3u8).map(c=>n.indexOf(c.url.split('/').pop())).join();});
+ assert(order==='5,4,0,2,1',lang+': 4K files most likely to play come first',order);
+ // Player buttons: Down enters, arrows move, OK opens, Back returns to the time line; an episode's end is not reported for the next.
+ await page.evaluate(()=>{N.player.start(testPosts[0],[1,2,3].map(e=>({info:{file_id:'e'+e,season:1,episode:e},file:{m3u8:'https://offline.invalid/'+e+'.m3u8'}})),0);});await page.waitForTimeout(400);
+ const on=()=>page.evaluate(()=>[...document.querySelectorAll('#osd-btns .ob')].findIndex(b=>b.classList.contains('focus')));
+ const fwd=lang==='fa'?'ArrowLeft':'ArrowRight',steps=[await on()];
+ await page.keyboard.press('ArrowDown');steps.push(await on());await page.waitForTimeout(350);await page.screenshot({path:path.join(out,lang+'-player.png')});
+ await check('player buttons stay inside the safe area, clear of the time line',()=>{const b=[...document.querySelectorAll('#osd-btns .ob')].map(e=>e.getBoundingClientRect()),t=document.getElementById('osd-time').getBoundingClientRect();return {ok:b.length===4&&b.every(r=>r.left>=95&&r.right<=1825&&r.bottom<=1026&&r.top>=t.bottom),b,t};});
+ await page.keyboard.press(fwd);steps.push(await on());await page.keyboard.press('Escape');steps.push(await on());
+ assert(steps.join()==='-1,0,1,-1'&&await page.evaluate(()=>N.player.open),lang+': player buttons follow the remote',steps);
+ await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await page.waitForTimeout(350);await page.screenshot({path:path.join(out,lang+'-player-eps.png')});
+ await check('Episodes button opens the episode list',()=>({ok:!!N.nav.cur.closest('#player-eps')}));
+ await page.keyboard.press('Escape');await page.waitForTimeout(100);
+ await page.evaluate(()=>{const b=[...document.querySelectorAll('#osd-btns .ob')];window.subsAt=b.findIndex(x=>x.textContent===N.t('subtitles'));});
+ const subsAt=await page.evaluate(()=>subsAt);if(await on()<0)await page.keyboard.press('ArrowDown');while(await on()<subsAt)await page.keyboard.press(fwd);
+ await page.keyboard.press('Enter');await page.waitForTimeout(350);await page.screenshot({path:path.join(out,lang+'-player-subs.png')});
+ await check('Subtitles button opens the subtitle options',()=>({ok:!!N.nav.cur.closest('#player-menu')&&N.nav.cur.classList.contains('opt')&&document.querySelector('#player-menu .pm-h').textContent===N.t('subtitles')}));
+ await page.keyboard.press('Escape');await page.waitForTimeout(100);
+ await check('nothing is reported while the next episode loads',()=>{const av=webapis.avplay,pr=av.prepareAsync,save=N.progress.save;let n=0;av.prepareAsync=()=>{};N.player.playIndex(1);N.progress.save=()=>{n++;};N.player.report();N.player.reportNow();N.progress.save=save;av.prepareAsync=pr;return {ok:n===0&&N.player.index===1,n};});
+ await page.evaluate(()=>N.player.close());
  await page.close();
  }
  assert(errors.length===0,'No uncaught browser errors',errors);

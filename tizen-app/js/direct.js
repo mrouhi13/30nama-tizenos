@@ -56,7 +56,7 @@
       v = vd[D.fname(u)] || e.a || 'unknown'; if (v === 'bad') continue;
       out.push({ e: e, url: u, ok: v === 'ok' ? 1 : 0, i: i });
     }
-    out.sort(function (a, b) { return ((b.e.h || 0) - (a.e.h || 0)) || (b.ok - a.ok) || ((b.e.hdr ? 1 : 0) - (a.e.hdr ? 1 : 0)) || (a.i - b.i); });
+    out.sort(function (a, b) { return ((b.e.h || 0) - (a.e.h || 0)) || (late(a.e.p || {}) - late(b.e.p || {})) || (b.ok - a.ok) || ((b.e.hdr ? 1 : 0) - (a.e.hdr ? 1 : 0)) || (a.i - b.i); });
     return out;
   };
   D.short = function (p) { return D.label(p || {}).split(' · ')[0]; };
@@ -143,7 +143,9 @@
     });
     return n;
   };
-  function byQuality(a, b) { return (b.p.h - a.p.h) || ((b.p.hdr ? 1 : 0) - (a.p.hdr ? 1 : 0)); }
+  // files to try last at their height: Remux (huge, and often DTS or TrueHD sound only), then Dolby Vision without HDR10, which Samsung TVs can't show
+  function late(p) { return p.dv && !p.hdrOnly ? 2 : p.src === 'Remux' ? 1 : 0; }
+  function byQuality(a, b) { return (b.p.h - a.p.h) || (late(a.p) - late(b.p)) || ((b.p.hdr ? 1 : 0) - (a.p.hdr ? 1 : 0)); }
   // no stream items at all: build playable items from the download links alone (movie -> one item, series -> one per SxxEyy)
   D.synth = function (ents, isSeries) {
     var items = [], by = {}, any = [], loose = [];

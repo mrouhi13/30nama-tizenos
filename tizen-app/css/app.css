@@ -242,7 +242,7 @@ html[lang=fa] .bb-plot,html[lang=fa] .d-plot{line-height:1.7}
 .hero-ui{position:absolute;top:620px;left:var(--start);transition:opacity 160ms var(--e-out)}
 html[dir=rtl] .hero-ui{left:auto;right:var(--start)}
 .hero-ui .dots{margin-top:32px;display:flex}
-.hero-ui .dots i{position:relative;display:block;flex:none;width:16px;height:16px;border-radius:50%;background:rgba(255,255,255,.45);margin-right:20px;transition:transform var(--d-move) var(--e-out)}
+.hero-ui .dots i{position:relative;display:block;flex:none;width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.45);margin-right:20px;transition:transform var(--d-move) var(--e-out)}
 html[dir=rtl] .hero-ui .dots i{margin-right:0;margin-left:20px}
 .hero-ui .dots i::after{content:"";position:absolute;left:0;top:0;width:100%;height:100%;border-radius:50%;background:var(--accent);opacity:0;transition:opacity var(--d-move) var(--e-out)}
 .hero-ui .dots i.on{transform:scale(1.5)}
@@ -259,9 +259,12 @@ html[dir=rtl] .chev.prev::before{transform:translateX(-5px) rotate(45deg)}
 html[dir=rtl] .chev.next::before{transform:translateX(5px) rotate(-135deg)}
 .chev.focus{opacity:1;background:var(--focus);transform:scale(1.12)}
 .chev.focus::before{border-color:var(--focus-ink)}
-.home.browse .chev{opacity:0}
+.home .chev:not(.focus){opacity:0}
+/* quieter: two lines of plot and one score on Home; Details has the rest */
+.home .bb-plot{-webkit-line-clamp:2}
+.home .bb .scores>*:not(:first-child){display:none}
 .home.browse .hero-ui{opacity:0;pointer-events:none}
-.rows{position:absolute;left:0;top:0;width:1920px;will-change:transform;transform:translateY(860px);transition:transform var(--d-page) var(--e-emph)}
+.rows{position:absolute;left:0;top:0;width:1920px;will-change:transform;transform:translateY(800px);transition:transform var(--d-page) var(--e-emph)}
 .hrow{position:relative;height:396px;transition:opacity 240ms var(--e-out)}
 .hrow.past{opacity:0}
 .hrow-h{position:absolute;top:0;left:var(--start);font-size:var(--t-m);font-weight:700;color:var(--text-2);line-height:48px;height:48px;white-space:nowrap}
@@ -580,7 +583,7 @@ html[dir=rtl] .modal .btn+.btn{margin-left:0;margin-right:0}
 #video{position:absolute;left:0;top:0;width:1920px;height:1080px;background:#000}
 #subtitle{position:absolute;left:100px;right:100px;bottom:110px;text-align:center;font-weight:500;font-size:46px;line-height:1.4;color:var(--text-1);text-shadow:0 0 4px #000,0 2px 6px #000;white-space:pre-line;z-index:3;transition:transform 240ms var(--e-out)}
 html[lang=fa] #subtitle{line-height:1.6}
-#player.osd-on #subtitle{transform:translateY(-150px)}
+#player.osd-on #subtitle{transform:translateY(-190px)}
 #osd{position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:4;transition:opacity 250ms var(--e-out)}
 #osd.off{opacity:0}
 .p-top{position:absolute;left:0;top:0;width:1920px;height:240px;background:linear-gradient(to bottom,rgba(0,0,0,.7),rgba(0,0,0,0))}
@@ -591,7 +594,7 @@ html[dir=rtl] #osd-title{left:auto;right:96px}
 html[dir=rtl] #osd-sub{left:auto;right:96px}
 #osd-clock{position:absolute;top:70px;right:96px;font-size:var(--t-body);color:var(--text-2);font-variant-numeric:tabular-nums}
 html[dir=rtl] #osd-clock{right:auto;left:96px}
-#scrub{position:absolute;top:930px;left:96px;width:1728px;height:8px;direction:ltr}
+#scrub{position:absolute;top:850px;left:96px;width:1728px;height:8px;direction:ltr}
 #scrub .trk{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:4px;background:rgba(255,255,255,.28);overflow:hidden;transition:transform var(--d-focus) var(--e-out)}
 #scrub .trk i{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:left;transform:scaleX(0)}
 #scrub .buf{background:rgba(255,255,255,.35)}
@@ -605,11 +608,18 @@ html[dir=rtl] #osd-clock{right:auto;left:96px}
 #scrub .bubble div{position:absolute;left:0;transform:translateX(-50%);padding:6px 16px;border-radius:var(--r-pill);background:var(--surface);font-size:var(--t-body-l);font-weight:600;font-variant-numeric:tabular-nums;direction:ltr}
 #scrub .bubble em{font-style:normal;color:var(--accent);margin-left:10px}
 html[dir=rtl] #scrub .bubble em{margin-left:0;margin-right:10px}
-#osd-time{position:absolute;top:960px;left:96px;width:1728px;height:40px;font-size:var(--t-body);color:var(--text-2);font-variant-numeric:tabular-nums;direction:ltr}
+#osd-time{position:absolute;top:876px;left:96px;width:1728px;height:40px;font-size:var(--t-body);color:var(--text-2);font-variant-numeric:tabular-nums;direction:ltr}
 #osd-time span{position:absolute;top:0}
 #osd-t1{left:0}
 #osd-t2{right:0}
-#osd-hint{position:absolute;top:1010px;left:96px;width:1728px;font-size:var(--t-cap);color:var(--text-2);text-align:center}
+#osd-btns{position:absolute;top:940px;left:96px;display:flex}
+html[dir=rtl] #osd-btns{left:auto;right:96px}
+#osd-btns .ob{height:64px;padding:0 28px;margin-right:16px;border-radius:var(--r-pill);background:rgba(255,255,255,.12);display:flex;align-items:center;font-size:var(--t-body);font-weight:500;color:var(--text-1);white-space:nowrap}
+html[dir=rtl] #osd-btns .ob{margin-right:0;margin-left:16px}
+#osd-btns .ob .ico{font-size:28px;margin-right:14px}
+html[dir=rtl] #osd-btns .ob .ico{margin-right:0;margin-left:14px}
+#osd-btns .ob.focus{background:var(--focus);color:var(--focus-ink)}
+#player.eps #osd-btns,#player.eps #scrub,#player.eps #osd-time{visibility:hidden}
 #pglyph{position:absolute;left:890px;top:470px;width:140px;height:140px;border-radius:50%;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;opacity:0;z-index:5;pointer-events:none}
 #pglyph .ico{font-size:64px}
 #pglyph.pulse{animation:glyph 600ms var(--e-out) forwards}
@@ -670,7 +680,7 @@ html[dir=rtl] #upnext .cd{transform-origin:right}
 #upnext.count .cd{animation:cd 10s linear forwards}
 #upnext.hold .cd{animation-play-state:paused}
 @keyframes cd{to{transform:scaleX(1)}}
-#player.osd-on #upnext.show{transform:translateY(-100px)}
+#player.osd-on #upnext.show{transform:translateY(-180px)}
 body.av,body.av #player,body.av #app{background:transparent}
 body.av #video{display:none}
 html.avh,html.avh body{background:transparent}

@@ -386,7 +386,7 @@
     }
     function rail_open() { return N.rail.open; }
     function setRowsRest() {
-      rowsTy = 860 - (tops[0] || 0); rowsEl.style.transform = 'translateY(' + rowsTy + 'px)';
+      rowsTy = 800 - (tops[0] || 0); rowsEl.style.transform = 'translateY(' + rowsTy + 'px)';
       for (var k = 0; k < rowEls.length; k++) { rowEls[k].classList.remove('past'); rowEls[k].classList.remove('cur'); }
       st.row = 0;
     }

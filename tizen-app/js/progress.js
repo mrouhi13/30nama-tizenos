@@ -31,6 +31,7 @@
       var t = Number(r.time) || 0;
       if (!best || i > best.idx || (i === best.idx && t > best.time)) best = { file_id: (items[i].info || {}).file_id, time: t, duration: Number(r.duration) || 0, idx: i };
     });
-    return best;
+    var nx = best && best.duration && best.time / best.duration >= 0.95 && items[best.idx + 1]; // finished: on to the next episode
+    return nx ? { file_id: (nx.info || {}).file_id, time: 0, duration: 0, idx: best.idx + 1 } : best;
   };
 })();
